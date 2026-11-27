@@ -20,8 +20,8 @@ var cli struct {
 	SearchMac string `arg:"" optional:"" name:"search" help:"Searched MAC or IP"`
 	// Тихий режим
 	OnlyCollect bool `short:"c" name:"сollect" help:"Only collect MACs, no show results"`
-	// Режим поиска одного MAC вместо заполнения базы данных. MAC передаётся после -s.
-	ShowStats bool `short:"s" name:"showstats" help:"Collect MACs, and show results"`
+	// Режим показа статистики последнего сбора из базы без сканирования.
+	ShowStats bool `short:"s" name:"showstats" help:"Показать статистику последнего сбора данных из базы (без сканирования)"`
 	// Показать количество оборудования (коммутаторов) в базе, без сканирования.
 	CountSwitches bool `short:"i" name:"inventory" help:"Показать количество коммутаторов (оборудования) в базе"`
 	// Отладочный вывод записей [debug].
@@ -164,10 +164,15 @@ func main() {
 	}
 
 	// --== WORK ==--
-	if cli.OnlyCollect || cli.ShowStats {
-		// Собираем MAC-и с устройств
+	// Только сбор данных: сканируем устройства и сохраняем сводку в базу.
+	if cli.OnlyCollect {
 		collectDataAndSave()
-		// Если указан флаг только сбора информации то флаг поиска игнорируем.
+		return
+	}
+	// Только статистика: показываем последнюю сохранённую сводку из базы,
+	// без сканирования устройств.
+	if cli.ShowStats {
+		showLastStats()
 		return
 	}
 

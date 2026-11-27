@@ -559,33 +559,152 @@ func collectDataAndSave() {
 	for _, d := range allCollected {
 		totalParsed += len(d.MACs)
 	}
-	// Печатаем статистику если необходимо после выполнения запроса.
-	if !cli.OnlyCollect && cli.ShowStats {
 
-		fmt.Printf("\n=== MAC Collection Summary ===\n")
-		fmt.Printf("Switches collected: %d\n", len(allCollected))
-		fmt.Printf("Total parsed MAC entries (all switches): %d\n", totalParsed)
-		fmt.Printf("Unique MACs found: %d\n", totalMacs)
-		fmt.Printf("Empty SVIs candidate (empty <%dd): %d\n", emptySVIDays, len(emptySVIs))
-		fmt.Printf("Empty SVIs confirmed (empty >%dd): %d\n", emptySVIDays, len(confirmedEmptySVIs))
-		fmt.Printf("New MACs: %d\n", newCount)
-		fmt.Printf("Changed MACs: %d\n", changeCount)
-		fmt.Printf("Unchanged MACs: %d\n", unchangedCount)
-		fmt.Printf("Unfound MACs (link leads outside): %d\n", unfoundCount)
-		fmt.Printf("Internal/interface MACs (port not found): %d\n", internalCount)
-		fmt.Printf("Unfound MACs with IP resolved: %d\n", unfoundIpCount)
-		fmt.Printf("Endpoint MACs with IP resolved: %d\n", ipCount)
-		if len(emptySVIs) > 0 {
-			fmt.Printf("---\nEmpty SVIs (no MACs):\n")
-			for _, s := range emptySVIs {
-				fmt.Printf("  %s - %s\n", s.switchID, s.svi.Interface)
-			}
+	// Сводим итоги запуска и сохраняем сводку в базу (statsBucket, ключ
+	// "latest"), чтобы статистику можно было увидеть после запусков в cron,
+	// когда вывод программы не виден.
+	stats := CollectStats{
+		ScanTime:           now,
+		SwitchesCollected:  len(allCollected),
+		TotalParsed:        totalParsed,
+		UniqueMacs:         totalMacs,
+		EmptySVICandidate:  len(emptySVIs),
+		EmptySVIConfirmed:  len(confirmedEmptySVIs),
+		NewMacs:            newCount,
+		ChangedMacs:        changeCount,
+		UnchangedMacs:      unchangedCount,
+		UnfoundMacs:        unfoundCount,
+		InternalMacs:       internalCount,
+		UnfoundIpCount:     unfoundIpCount,
+		EndpointIpCount:    ipCount,
+		EmptySVIs:          toSviSummaryList(emptySVIs),
+		ConfirmedEmptySVIs: toSviSummaryList(confirmedEmptySVIs),
+	}
+	if err := saveCollectStats(stats); err != nil {
+		log.Printf("Ошибка сохранения сводки сбора данных: %v", err)
+	}
+}
+
+// statsBucket — бакет последней сводки сбора данных (один ключ "latest").
+var statsBucket = []byte("CollectStats")
+
+// sviSummaryEntry — компактное сериализуемое представление пустого SVI для
+// хранения сводки в базе (у emptySVIEntry поля несериализуемые).
+type sviSummaryEntry struct {
+	SwitchID  string `json:"switch_id"`
+	Interface string `json:"interface"`
+}
+
+// CollectStats — сводка результатов одного запуска сбора данных. Хранится в
+// базе (statsBucket, ключ "latest"), чтобы статистику можно было увидеть после
+// запусков в cron, когда вывод программы не виден.
+type CollectStats struct {
+	ScanTime           time.Time         `json:"scan_time"`
+	SwitchesCollected  int               `json:"switches_collected"`
+	TotalParsed        int               `json:"total_parsed"`
+	UniqueMacs         int               `json:"unique_macs"`
+	EmptySVICandidate  int               `json:"empty_svi_candidate"`
+	EmptySVIConfirmed  int               `json:"empty_svi_confirmed"`
+	NewMacs            int               `json:"new_macs"`
+	ChangedMacs        int               `json:"changed_macs"`
+	UnchangedMacs      int               `json:"unchanged_macs"`
+	UnfoundMacs        int               `json:"unfound_macs"`
+	InternalMacs       int               `json:"internal_macs"`
+	UnfoundIpCount     int               `json:"unfound_ip_count"`
+	EndpointIpCount    int               `json:"endpoint_ip_count"`
+	EmptySVIs          []sviSummaryEntry `json:"empty_svi_list,omitempty"`
+	ConfirmedEmptySVIs []sviSummaryEntry `json:"confirmed_empty_svi_list,omitempty"`
+}
+
+// toSviSummaryList приводит emptySVIEntry к сериализуемому виду для хранения
+// сводки в базе.
+func toSviSummaryList(entries []emptySVIEntry) []sviSummaryEntry {
+	out := make([]sviSummaryEntry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, sviSummaryEntry{SwitchID: e.switchID, Interface: e.svi.Interface})
+	}
+	return out
+}
+
+// saveCollectStats перезаписывает сводку сбора данных последним результатом
+// (один ключ "latest"). Нужен, чтобы статистику можно был увидеть после
+// запусков в cron, когда вывод программы не виден.
+func saveCollectStats(stats CollectStats) error {
+	data, err := json.Marshal(stats)
+	if err != nil {
+		return err
+	}
+	return db.Update(func(tx *bbolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists(statsBucket)
+		if err != nil {
+			return err
 		}
-		if len(confirmedEmptySVIs) > 0 {
-			fmt.Printf("---\nEmpty confirmed SVIs (no MACs):\n")
-			for _, s := range confirmedEmptySVIs {
-				fmt.Printf("  %s - %s\n", s.switchID, s.svi.Interface)
-			}
+		return b.Put([]byte("latest"), data)
+	})
+}
+
+// loadCollectStats возвращает последнюю сохранённую сводку сбора данных
+// (ноль, если её ещё нет в базе).
+func loadCollectStats() (*CollectStats, error) {
+	var rec *CollectStats
+	err := db.View(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(statsBucket)
+		if b == nil {
+			return nil
 		}
-	} // Only not only connect
+		data := b.Get([]byte("latest"))
+		if data == nil {
+			return nil
+		}
+		rec = &CollectStats{}
+		return json.Unmarshal(data, rec)
+	})
+	return rec, err
+}
+
+// formatCollectStats формирует текст сводки сбора данных из CollectStats — тот
+// же вывод, что и при живом сборе, чтобы -s показывал ровно ту же картину.
+func formatCollectStats(stats CollectStats) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n=== MAC Collection Summary ===\n")
+	fmt.Fprintf(&b, "Switches collected: %d\n", stats.SwitchesCollected)
+	fmt.Fprintf(&b, "Total parsed MAC entries (all switches): %d\n", stats.TotalParsed)
+	fmt.Fprintf(&b, "Unique MACs found: %d\n", stats.UniqueMacs)
+	fmt.Fprintf(&b, "Empty SVIs candidate (empty <%dd): %d\n", emptySVIDays, stats.EmptySVICandidate)
+	fmt.Fprintf(&b, "Empty SVIs confirmed (empty >%dd): %d\n", emptySVIDays, stats.EmptySVIConfirmed)
+	fmt.Fprintf(&b, "New MACs: %d\n", stats.NewMacs)
+	fmt.Fprintf(&b, "Changed MACs: %d\n", stats.ChangedMacs)
+	fmt.Fprintf(&b, "Unchanged MACs: %d\n", stats.UnchangedMacs)
+	fmt.Fprintf(&b, "Unfound MACs (link leads outside): %d\n", stats.UnfoundMacs)
+	fmt.Fprintf(&b, "Internal/interface MACs (port not found): %d\n", stats.InternalMacs)
+	fmt.Fprintf(&b, "Unfound MACs with IP resolved: %d\n", stats.UnfoundIpCount)
+	fmt.Fprintf(&b, "Endpoint MACs with IP resolved: %d\n", stats.EndpointIpCount)
+	if len(stats.EmptySVIs) > 0 {
+		fmt.Fprintf(&b, "---\nEmpty SVIs (no MACs):\n")
+		for _, s := range stats.EmptySVIs {
+			fmt.Fprintf(&b, "  %s - %s\n", s.SwitchID, s.Interface)
+		}
+	}
+	if len(stats.ConfirmedEmptySVIs) > 0 {
+		fmt.Fprintf(&b, "---\nEmpty confirmed SVIs (no MACs):\n")
+		for _, s := range stats.ConfirmedEmptySVIs {
+			fmt.Fprintf(&b, "  %s - %s\n", s.SwitchID, s.Interface)
+		}
+	}
+	return b.String()
+}
+
+// showLastStats выводит последнюю сохранённую сводку сбора данных из базы
+// (без сканирования). Нужен, чтобы увидеть статистику запусков в cron.
+func showLastStats() {
+	stats, err := loadCollectStats()
+	if err != nil {
+		log.Printf("Ошибка чтения статистики: %v", err)
+		return
+	}
+	if stats == nil {
+		fmt.Println("В базе нет сохранённой сводки сбора данных. Сначала запустите сбор данных (например, -c).")
+		return
+	}
+	fmt.Print(formatCollectStats(*stats))
 }
