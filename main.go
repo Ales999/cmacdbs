@@ -22,6 +22,8 @@ var cli struct {
 	OnlyCollect bool `short:"c" name:"сollect" help:"Only collect MACs, no show results"`
 	// Режим поиска одного MAC вместо заполнения базы данных. MAC передаётся после -s.
 	ShowStats bool `short:"s" name:"showstats" help:"Collect MACs, and show results"`
+	// Показать количество оборудования (коммутаторов) в базе, без сканирования.
+	CountSwitches bool `short:"i" name:"inventory" help:"Показать количество коммутаторов (оборудования) в базе"`
 	// Отладочный вывод записей [debug].
 	Debug bool `short:"d" name:"debug" help:"Выводить записи [debug]"`
 	// Порт подключения к коммутаторам по SSH
@@ -154,6 +156,12 @@ func main() {
 		log.Fatalf("Ошибка открытия БД: %v", err)
 	}
 	defer db.Close()
+
+	// Режим инвентаризации: только читаем базу, сканирование устройств не нужно.
+	if cli.CountSwitches {
+		countSwitches()
+		return
+	}
 
 	// --== WORK ==--
 	if cli.OnlyCollect || cli.ShowStats {

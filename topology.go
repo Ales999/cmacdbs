@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"sort"
 	"strings"
@@ -134,6 +135,46 @@ func reconcileTopology(knownNow map[string]bool) error {
 			return b.Put(k, data)
 		})
 	})
+}
+
+// countSwitches считает оборудование в базе: проходит по Topology-бакету
+// (ключ — hostname каждого коммутатора, поэтому число записей = число
+// уникальных коммутаторов) и печатает общее количество и список с последним
+// временем скана. Бакет пополняется каждым запуском сбора (saveTopologySwitches)
+// и очищается от неактивных после topologyStaleRuns подряд пропущенных запусков,
+// поэтому счёт отражает активное оборудование, которое мы реально сканировали.
+func countSwitches() {
+	var (
+		total int
+		rows  []TopologySwitch
+	)
+	err := db.View(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(topologyBucket)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(_k, v []byte) error {
+			var t TopologySwitch
+			if err := json.Unmarshal(v, &t); err != nil {
+				return nil
+			}
+			rows = append(rows, t)
+			total++
+			return nil
+		})
+	})
+	if err != nil {
+		log.Printf("Ошибка чтения топологии: %v", err)
+		return
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		return strings.ToLower(rows[i].Hostname) < strings.ToLower(rows[j].Hostname)
+	})
+	fmt.Printf("=== Inventory ===\n")
+	fmt.Printf("Коммутаторов (оборудования) в базе: %d\n", total)
+	for _, t := range rows {
+		fmt.Printf("  %s (последний скан: %s)\n", t.Hostname, ts(t.ScanTime))
+	}
 }
 
 // applySVISeenUpdates применяет пачкой изменения видимости MAC по VLAN:
