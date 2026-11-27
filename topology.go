@@ -171,10 +171,10 @@ func countSwitches() {
 		return strings.ToLower(rows[i].Hostname) < strings.ToLower(rows[j].Hostname)
 	})
 	fmt.Printf("=== Inventory ===\n")
-	fmt.Printf("Коммутаторов (оборудования) в базе: %d\n", total)
 	for _, t := range rows {
 		fmt.Printf("  %s (последний скан: %s)\n", t.Hostname, ts(t.ScanTime))
 	}
+	fmt.Printf("Коммутаторов (оборудования) в базе: %d\n", total)
 }
 
 // applySVISeenUpdates применяет пачкой изменения видимости MAC по VLAN:
