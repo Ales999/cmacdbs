@@ -22,6 +22,8 @@ var cli struct {
 	OnlyCollect bool `short:"c" name:"сollect" help:"Only collect MACs, no show results"`
 	// Режим показа статистики последнего сбора из базы без сканирования.
 	ShowStats bool `short:"s" name:"showstats" help:"Показать статистику последнего сбора данных из базы (без сканирования)"`
+	// Показать пустые SVI указанного комутатора (аргумент <search>) в Compact-виде vlan<N>, без сканирования.
+	ListEmptySVIs bool `short:"l" name:"empty-svis" help:"Показать пустые SVI указанного комутатора (аргумент) в виде vlan<N>, без сканирования"`
 	// Показать количество оборудования (коммутаторов) в базе, без сканирования.
 	CountSwitches bool `short:"i" name:"inventory" help:"Показать количество коммутаторов (оборудования) в базе"`
 	// Отладочный вывод записей [debug].
@@ -173,6 +175,12 @@ func main() {
 	// без сканирования устройств.
 	if cli.ShowStats {
 		showLastStats()
+		return
+	}
+	// Пустые SVI одного комутатора: читаем последнюю сводку из базы, без сканирования.
+	// Имя комутатора берётся из аргумента <search>.
+	if cli.ListEmptySVIs {
+		showEmptySVIsBySwitch(cli.SearchMac)
 		return
 	}
 

@@ -638,23 +638,23 @@ type CollectStats struct {
 	// LastScanTime — время последнего запуска сбора вообще (успешного или нет).
 	// Нужен, чтобы отличить «скан был, но ничего не собрал» (напр. cron без env)
 	// от последнего успешного скана.
-	LastScanTime time.Time `json:"last_scan_time"`
-	SwitchesCollected   int               `json:"switches_collected"`
-	TotalParsed         int               `json:"total_parsed"`
-	UniqueMacs          int               `json:"unique_macs"`
-	EmptySVICandidate   int               `json:"empty_svi_candidate"`
-	EmptySVICandidateDate time.Time       `json:"empty_svi_candidate_date"`
-	EmptySVIConfirmed   int               `json:"empty_svi_confirmed"`
-	EmptySVIConfirmedDate time.Time       `json:"empty_svi_confirmed_date"`
-	NewMacs             int               `json:"new_macs"`
-	ChangedMacs         int               `json:"changed_macs"`
-	UnchangedMacs       int               `json:"unchanged_macs"`
-	UnfoundMacs         int               `json:"unfound_macs"`
-	InternalMacs        int               `json:"internal_macs"`
-	UnfoundIpCount      int               `json:"unfound_ip_count"`
-	EndpointIpCount     int               `json:"endpoint_ip_count"`
-	EmptySVIs           []sviSummaryEntry `json:"empty_svi_list,omitempty"`
-	ConfirmedEmptySVIs  []sviSummaryEntry `json:"confirmed_empty_svi_list,omitempty"`
+	LastScanTime          time.Time         `json:"last_scan_time"`
+	SwitchesCollected     int               `json:"switches_collected"`
+	TotalParsed           int               `json:"total_parsed"`
+	UniqueMacs            int               `json:"unique_macs"`
+	EmptySVICandidate     int               `json:"empty_svi_candidate"`
+	EmptySVICandidateDate time.Time         `json:"empty_svi_candidate_date"`
+	EmptySVIConfirmed     int               `json:"empty_svi_confirmed"`
+	EmptySVIConfirmedDate time.Time         `json:"empty_svi_confirmed_date"`
+	NewMacs               int               `json:"new_macs"`
+	ChangedMacs           int               `json:"changed_macs"`
+	UnchangedMacs         int               `json:"unchanged_macs"`
+	UnfoundMacs           int               `json:"unfound_macs"`
+	InternalMacs          int               `json:"internal_macs"`
+	UnfoundIpCount        int               `json:"unfound_ip_count"`
+	EndpointIpCount       int               `json:"endpoint_ip_count"`
+	EmptySVIs             []sviSummaryEntry `json:"empty_svi_list,omitempty"`
+	ConfirmedEmptySVIs    []sviSummaryEntry `json:"confirmed_empty_svi_list,omitempty"`
 }
 
 // toSviSummaryList приводит emptySVIEntry к сериализуемому виду для хранения
@@ -713,8 +713,8 @@ func formatCollectStats(stats CollectStats) string {
 	fmt.Fprintf(&b, "Switches collected: %d\n", stats.SwitchesCollected)
 	fmt.Fprintf(&b, "Total parsed MAC entries (all switches): %d\n", stats.TotalParsed)
 	fmt.Fprintf(&b, "Unique MACs found: %d\n", stats.UniqueMacs)
-	fmt.Fprintf(&b, "Empty SVIs candidate (empty <%dd): %d (%s)\n", emptySVIDays, stats.EmptySVICandidate, ts(stats.EmptySVICandidateDate))
-	fmt.Fprintf(&b, "Empty SVIs confirmed (empty >%dd): %d (%s)\n", emptySVIDays, stats.EmptySVIConfirmed, ts(stats.EmptySVIConfirmedDate))
+	fmt.Fprintf(&b, "Empty SVIs candidate (empty <%dd): %d\n", emptySVIDays, stats.EmptySVICandidate)
+	fmt.Fprintf(&b, "Empty SVIs confirmed (empty >%dd): %d\n", emptySVIDays, stats.EmptySVIConfirmed)
 	fmt.Fprintf(&b, "New MACs: %d\n", stats.NewMacs)
 	fmt.Fprintf(&b, "Changed MACs: %d\n", stats.ChangedMacs)
 	fmt.Fprintf(&b, "Unchanged MACs: %d\n", stats.UnchangedMacs)
@@ -750,4 +750,39 @@ func showLastStats() {
 		return
 	}
 	fmt.Print(formatCollectStats(*stats))
+}
+
+// showEmptySVIsBySwitch выводит пустые SVI указанного комутатора из последней
+// сводки сбора данных (без сканирования) в Compact-виде vlan<N> — по одному
+// комутатору на строку. Выводит только список VLAN-ов, без заголовков и
+// дополнительных сообщений. Имя комутатора берётся из аргумента <search>.
+func showEmptySVIsBySwitch(switchID string) {
+	stats, err := loadCollectStats()
+	if err != nil {
+		log.Printf("Ошибка чтения статистики: %v", err)
+		return
+	}
+	if stats == nil {
+		return
+	}
+	sw := strings.TrimSpace(switchID)
+	for _, s := range stats.EmptySVIs {
+		if !strings.EqualFold(s.SwitchID, sw) {
+			continue
+		}
+		fmt.Println(sviVlanLabel(s.Interface))
+	}
+}
+
+// sviVlanLabel приводит интерфейс SVI (Vl587, Vlan587) к Compact-виду vlan<N>
+// (vlan587). Нужен для компактного вывода пустых SVI (флаг -l).
+func sviVlanLabel(iface string) string {
+	s := strings.ToLower(strings.TrimSpace(iface))
+	if strings.HasPrefix(s, "vlan") {
+		return s
+	}
+	if strings.HasPrefix(s, "vl") {
+		return "vlan" + s[2:]
+	}
+	return s
 }

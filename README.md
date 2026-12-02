@@ -68,6 +68,7 @@ cmacdbs [<search>] [flags]
 | `[<search>]`             | MAC или IP для поиска в уже собранной базе. |
 | `-c`, `--collect`        | Только сбор данных: сканирует устройства и сохраняет сводку в базу, без вывода статистики. Запускается по крону! |
 | `-s`, `--showstats`      | Показать статистику последнего сбора данных из базы (без сканирования). |
+| `-l`, `--empty-svis`     | Показать пустые SVI указанного комутатора (аргумент `<search>`) в Compact-виде `vlan<N>`, без сканирования. Выводит только список VLAN-ов. |
 | `-i`, `--inventory`      | Показать количество коммутаторов (оборудования) в базе. |
 | `-d`, `--debug`          | Выводить отладочные записи. |
 | `-p`, `--port-ssh`       | SSH-порт для доступа к Cisco (по умолчанию `22`). |
@@ -83,6 +84,9 @@ cmacdbs -s
 
 # Сколько оборудования (комутаторов) в базе
 cmacdbs -i
+
+# Пустые SVI одного комутатора в виде vlan<N> (без сканирования)
+cmacdbs -l spb9500x
 
 # Найти MAC или IP в уже собранной базе
 cmacdbs 0011.2233.4455
@@ -112,7 +116,7 @@ cmacdbs 10.0.0.1
 |------|--------------|
 | `main.go` | Точка входа и CLI (kong): аргумент `<search>` и флаги, `main()`. Поиск по MAC/IP: `searchMacOrIp`, `searchByMAC`, `searchByIP`, `formatMacResult`. Нормализация и форматирование ключей: `macToKey`, `normalizeMAC`, `normalizeIP`, `macToCisco`, `formatMAC`, `macCandidateKeys`. Чтение записей БД: `loadMacRecord`, `loadUnfoundMAC`, `loadSVIVlanSeen` и их write-версии (`saveUnfoundMAC`, `saveEmptySVI`, `saveSVIVlanSeen`). Парсинг CDP для топологии: `parseCDPNeighbors`. Вспогательные: `vlanSet`, `portIsLink`, `buildArpIpIndex`, `resolveArpIP`, `ts`, `debugf`. |
 | `config.go` | Загрузка конфига программы: структура `configData` (`startsw`, `db`) и `loadConfig`. |
-| `collectdataandsave.go` | Ядро сбора: `collectFromSwitch` (SSH-запросы к устройству), BFS-обход сети, классификация линк-MAC (`linkMACReason`). Сводка сбора: `CollectStats`, `toSviSummaryList`, `saveCollectStats`, `loadCollectStats`, `formatCollectStats`, `showLastStats`. |
+| `collectdataandsave.go` | Ядро сбора: `collectFromSwitch` (SSH-запросы к устройству), BFS-обход сети, классификация линк-MAC (`linkMACReason`). Сводка сбора: `CollectStats`, `toSviSummaryList`, `saveCollectStats`, `loadCollectStats`, `formatCollectStats`, `showLastStats`, `showEmptySVIsBySwitch`, `sviVlanLabel`. |
 | `topology.go` | Бакет `Topology`: `TopologySwitch`, `buildTopology`, `saveTopologySwitch(es)`, `reconcileTopology` (учёт пропущенных запусков). Инвентаризация: `countSwitches` (ключ `-i`). Метки видимости MAC по VLAN: `applySVISeenUpdates`, `sviIsEmptyConfirmed`. |
 
 ### Подпакет резолвинга линк-портов (`nxthst/`)
