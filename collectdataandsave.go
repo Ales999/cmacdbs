@@ -560,27 +560,60 @@ func collectDataAndSave() {
 		totalParsed += len(d.MACs)
 	}
 
-	// Сводим итоги запуска и сохраняем сводку в базу (statsBucket, ключ
-	// "latest"), чтобы статистику можно было увидеть после запусков в cron,
-	// когда вывод программы не виден.
+	// Сводим итоги запуска. Сводку в базу (statsBucket, ключ "latest") пишем
+	// только если реально отсканировали хотя бы один комутатор: иначе запуск из
+	// cron без правильных env собрал 0 комутаторов и затёр сводку «в ноль». При
+	// 0 комутаторов лишь обновляем LastScanTime, сохраняя старые числа и дату
+	// последнего успешного скана — так видно, что сбор запускался, но ничего не
+	// собрал, а статистика по-прежнему за последний успешный скан.
+	candidateDate, confirmedDate := time.Time{}, time.Time{}
+	if len(allCollected) > 0 {
+		candidateDate, confirmedDate = now, now
+	}
 	stats := CollectStats{
-		ScanTime:           now,
-		SwitchesCollected:  len(allCollected),
-		TotalParsed:        totalParsed,
-		UniqueMacs:         totalMacs,
-		EmptySVICandidate:  len(emptySVIs),
-		EmptySVIConfirmed:  len(confirmedEmptySVIs),
-		NewMacs:            newCount,
-		ChangedMacs:        changeCount,
-		UnchangedMacs:      unchangedCount,
-		UnfoundMacs:        unfoundCount,
-		InternalMacs:       internalCount,
-		UnfoundIpCount:     unfoundIpCount,
-		EndpointIpCount:    ipCount,
-		EmptySVIs:          toSviSummaryList(emptySVIs),
-		ConfirmedEmptySVIs: toSviSummaryList(confirmedEmptySVIs),
+		ScanTime:              now,
+		LastScanTime:          now,
+		SwitchesCollected:     len(allCollected),
+		TotalParsed:           totalParsed,
+		UniqueMacs:            totalMacs,
+		EmptySVICandidate:     len(emptySVIs),
+		EmptySVICandidateDate: candidateDate,
+		EmptySVIConfirmed:     len(confirmedEmptySVIs),
+		EmptySVIConfirmedDate: confirmedDate,
+		NewMacs:               newCount,
+		ChangedMacs:           changeCount,
+		UnchangedMacs:         unchangedCount,
+		UnfoundMacs:           unfoundCount,
+		InternalMacs:          internalCount,
+		UnfoundIpCount:        unfoundIpCount,
+		EndpointIpCount:       ipCount,
+		EmptySVIs:             toSviSummaryList(emptySVIs),
+		ConfirmedEmptySVIs:    toSviSummaryList(confirmedEmptySVIs),
 	}
 	if err := saveCollectStats(stats); err != nil {
+		log.Printf("Ошибка сохранения сводки сбора данных: %v", err)
+		return
+	}
+	// Успешный скан (хотя бы один комутатор) — сводка уже записана целиком.
+	if len(allCollected) > 0 {
+		return
+	}
+	// 0 комутаторов: не обнуляем старые числа, лишь фиксируем время запуска.
+	existing, err := loadCollectStats()
+	if err != nil {
+		log.Printf("Ошибка чтение прежней сводки: %v", err)
+		return
+	}
+	if existing != nil {
+		existing.LastScanTime = now
+		if err := saveCollectStats(*existing); err != nil {
+			log.Printf("Ошибка сохранения сводки сбора данных: %v", err)
+		}
+		return
+	}
+	// Первый запуск и 0 комутаторов — пишем лишь LastScanTime, чтобы было видно,
+	// что сбор запускался, но ничего не собрал.
+	if err := saveCollectStats(CollectStats{LastScanTime: now}); err != nil {
 		log.Printf("Ошибка сохранения сводки сбора данных: %v", err)
 	}
 }
@@ -599,21 +632,29 @@ type sviSummaryEntry struct {
 // базе (statsBucket, ключ "latest"), чтобы статистику можно было увидеть после
 // запусков в cron, когда вывод программы не виден.
 type CollectStats struct {
-	ScanTime           time.Time         `json:"scan_time"`
-	SwitchesCollected  int               `json:"switches_collected"`
-	TotalParsed        int               `json:"total_parsed"`
-	UniqueMacs         int               `json:"unique_macs"`
-	EmptySVICandidate  int               `json:"empty_svi_candidate"`
-	EmptySVIConfirmed  int               `json:"empty_svi_confirmed"`
-	NewMacs            int               `json:"new_macs"`
-	ChangedMacs        int               `json:"changed_macs"`
-	UnchangedMacs      int               `json:"unchanged_macs"`
-	UnfoundMacs        int               `json:"unfound_macs"`
-	InternalMacs       int               `json:"internal_macs"`
-	UnfoundIpCount     int               `json:"unfound_ip_count"`
-	EndpointIpCount    int               `json:"endpoint_ip_count"`
-	EmptySVIs          []sviSummaryEntry `json:"empty_svi_list,omitempty"`
-	ConfirmedEmptySVIs []sviSummaryEntry `json:"confirmed_empty_svi_list,omitempty"`
+	// ScanTime — время последнего УСПЕШНОГО скана (отсканировано >0 комутаторов).
+	// Статистика в этой сводке отражает именно этот скан.
+	ScanTime time.Time `json:"scan_time"`
+	// LastScanTime — время последнего запуска сбора вообще (успешного или нет).
+	// Нужен, чтобы отличить «скан был, но ничего не собрал» (напр. cron без env)
+	// от последнего успешного скана.
+	LastScanTime time.Time `json:"last_scan_time"`
+	SwitchesCollected   int               `json:"switches_collected"`
+	TotalParsed         int               `json:"total_parsed"`
+	UniqueMacs          int               `json:"unique_macs"`
+	EmptySVICandidate   int               `json:"empty_svi_candidate"`
+	EmptySVICandidateDate time.Time       `json:"empty_svi_candidate_date"`
+	EmptySVIConfirmed   int               `json:"empty_svi_confirmed"`
+	EmptySVIConfirmedDate time.Time       `json:"empty_svi_confirmed_date"`
+	NewMacs             int               `json:"new_macs"`
+	ChangedMacs         int               `json:"changed_macs"`
+	UnchangedMacs       int               `json:"unchanged_macs"`
+	UnfoundMacs         int               `json:"unfound_macs"`
+	InternalMacs        int               `json:"internal_macs"`
+	UnfoundIpCount      int               `json:"unfound_ip_count"`
+	EndpointIpCount     int               `json:"endpoint_ip_count"`
+	EmptySVIs           []sviSummaryEntry `json:"empty_svi_list,omitempty"`
+	ConfirmedEmptySVIs  []sviSummaryEntry `json:"confirmed_empty_svi_list,omitempty"`
 }
 
 // toSviSummaryList приводит emptySVIEntry к сериализуемому виду для хранения
@@ -667,11 +708,13 @@ func loadCollectStats() (*CollectStats, error) {
 func formatCollectStats(stats CollectStats) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n=== MAC Collection Summary ===\n")
+	fmt.Fprintf(&b, "Last successful scan: %s\n", ts(stats.ScanTime))
+	fmt.Fprintf(&b, "Last scan:            %s\n", ts(stats.LastScanTime))
 	fmt.Fprintf(&b, "Switches collected: %d\n", stats.SwitchesCollected)
 	fmt.Fprintf(&b, "Total parsed MAC entries (all switches): %d\n", stats.TotalParsed)
 	fmt.Fprintf(&b, "Unique MACs found: %d\n", stats.UniqueMacs)
-	fmt.Fprintf(&b, "Empty SVIs candidate (empty <%dd): %d\n", emptySVIDays, stats.EmptySVICandidate)
-	fmt.Fprintf(&b, "Empty SVIs confirmed (empty >%dd): %d\n", emptySVIDays, stats.EmptySVIConfirmed)
+	fmt.Fprintf(&b, "Empty SVIs candidate (empty <%dd): %d (%s)\n", emptySVIDays, stats.EmptySVICandidate, ts(stats.EmptySVICandidateDate))
+	fmt.Fprintf(&b, "Empty SVIs confirmed (empty >%dd): %d (%s)\n", emptySVIDays, stats.EmptySVIConfirmed, ts(stats.EmptySVIConfirmedDate))
 	fmt.Fprintf(&b, "New MACs: %d\n", stats.NewMacs)
 	fmt.Fprintf(&b, "Changed MACs: %d\n", stats.ChangedMacs)
 	fmt.Fprintf(&b, "Unchanged MACs: %d\n", stats.UnchangedMacs)
