@@ -40,10 +40,13 @@ type TopologySwitch struct {
 
 // buildTopology собирает запись топологии для коммутатора из его CDP-данных.
 // Managed показывает, относится ли сосед к управляемой области (hosts.yaml).
-func buildTopology(sw SwitchMACData, managed map[string]bool) TopologySwitch {
+// now — единая метка времени всего запуска сбора, чтобы ScanTime комутатора
+// совпадал со временем в сводке сбора (stats.ScanTime/LastScanTime) и не
+// «уплывал» на минуты позже time.Now() внутри этой функции.
+func buildTopology(sw SwitchMACData, managed map[string]bool, now time.Time) TopologySwitch {
 	t := TopologySwitch{
 		Hostname:  sw.SwitchName,
-		ScanTime:  time.Now(),
+		ScanTime:  now,
 		Neighbors: []TopoNeighbor{},
 	}
 	for iface, nb := range sw.CDPNeighbors {

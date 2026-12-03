@@ -122,7 +122,7 @@ func TestBuildTopology(t *testing.T) {
 			"TenGigabitEthernet1/1/2": {NeighborHostname: "server1", NeighborDeviceID: "server1", LocalInterface: "TenGigabitEthernet1/1/2", RemoteInterface: "Ethernet1/33"},
 		},
 	}
-	tw := buildTopology(sw, managed)
+	tw := buildTopology(sw, managed, time.Now())
 	if tw.Hostname != "swA" {
 		t.Fatalf("Hostname = %q, want swA", tw.Hostname)
 	}
@@ -167,7 +167,7 @@ func TestBuildTopologyDeterministic(t *testing.T) {
 		for _, k := range keys {
 			shuffled[k] = sw.CDPNeighbors[k]
 		}
-		tw := buildTopology(SwitchMACData{SwitchName: "swA", CDPNeighbors: shuffled}, managed)
+		tw := buildTopology(SwitchMACData{SwitchName: "swA", CDPNeighbors: shuffled}, managed, time.Now())
 		var gotIfaces []string
 		for _, n := range tw.Neighbors {
 			gotIfaces = append(gotIfaces, n.LocalInterface)

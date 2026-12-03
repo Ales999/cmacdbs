@@ -538,7 +538,7 @@ func collectDataAndSave() {
 	var topoSnapshots []TopologySwitch
 	for _, d := range allCollected {
 		scannedSet[d.SwitchName] = true
-		topoSnapshots = append(topoSnapshots, buildTopology(d, hostNamesSet))
+		topoSnapshots = append(topoSnapshots, buildTopology(d, hostNamesSet, now))
 	}
 	if err := saveTopologySwitches(topoSnapshots); err != nil {
 		log.Printf("Error saving topology: %v", err)
