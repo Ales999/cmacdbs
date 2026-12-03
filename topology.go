@@ -179,6 +179,11 @@ func countSwitches() {
 			latest = t.ScanTime
 		}
 	}
+	if stats, err := loadCollectStats(); err != nil {
+		log.Printf("Ошибка чтения статистики: %v", err)
+	} else if stats != nil && !stats.ScanTime.IsZero() {
+		fmt.Printf("Last successful scan: %s\n", ts(stats.ScanTime))
+	}
 	fmt.Printf("=== Inventory ===\n")
 	for _, t := range rows {
 		if t.ScanTime.Equal(latest) {
