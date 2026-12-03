@@ -170,9 +170,19 @@ func countSwitches() {
 	sort.Slice(rows, func(i, j int) bool {
 		return strings.ToLower(rows[i].Hostname) < strings.ToLower(rows[j].Hostname)
 	})
+	var latest time.Time
+	for _, t := range rows {
+		if t.ScanTime.After(latest) {
+			latest = t.ScanTime
+		}
+	}
 	fmt.Printf("=== Inventory ===\n")
 	for _, t := range rows {
-		fmt.Printf("  %s (последний скан: %s)\n", t.Hostname, ts(t.ScanTime))
+		if t.ScanTime.Equal(latest) {
+			fmt.Printf("  %s\n", t.Hostname)
+		} else {
+			fmt.Printf("  %s (последний скан: %s)\n", t.Hostname, ts(t.ScanTime))
+		}
 	}
 	fmt.Printf("Коммутаторов (оборудования) в базе: %d\n", total)
 }
