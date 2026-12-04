@@ -19,7 +19,7 @@ import (
 var cli struct {
 	SearchMac string `arg:"" optional:"" name:"search" help:"Searched MAC or IP"`
 	// Тихий режим
-	OnlyCollect bool `short:"c" name:"сollect" help:"Only collect MACs, no show results"`
+	OnlyCollect bool `short:"c" name:"collect" help:"Only collect MACs, no show results"`
 	// Режим показа статистики последнего сбора из базы без сканирования.
 	ShowStats bool `short:"s" name:"showstats" help:"Показать статистику последнего сбора данных из базы (без сканирования)"`
 	// Показать пустые SVI указанного комутатора (аргумент <search>) в Compact-виде vlan<N>, без сканирования.
@@ -471,7 +471,7 @@ func normalizeMAC(mac string) (string, bool) {
 	}
 	for i := 0; i < len(clean); i++ {
 		c := clean[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return "", false
 		}
 	}
@@ -591,8 +591,37 @@ func loadUnfoundMAC(macAddr string) (*UnfoundRecord, error) {
 	return rec, err
 }
 
+// mergeUnfoundRecord слияет новую запись rec с текущей cur для бакета UnfoundMAC
+// (insert-once): LastSeen обновляется всегда, остальные поля — только если в rec
+// не пустое значение, чтобы не затирать уже сохранённые данные. Если cur — нулевая
+// запись (MAC ещё не сохранён), FirstSeen приравнивается к LastSeen.
+func mergeUnfoundRecord(cur, rec UnfoundRecord) UnfoundRecord {
+	if cur == (UnfoundRecord{}) {
+		cur = rec // новая запись: берём все поля из rec
+		cur.FirstSeen = rec.LastSeen
+	}
+	cur.LastSeen = rec.LastSeen
+	if rec.LastSwitch != "" {
+		cur.LastSwitch = rec.LastSwitch
+	}
+	if rec.LastPort != "" {
+		cur.LastPort = rec.LastPort
+	}
+	if rec.Reason != "" {
+		cur.Reason = rec.Reason
+	}
+	if rec.Neighbor != "" {
+		cur.Neighbor = rec.Neighbor
+	}
+	if rec.IP != "" {
+		cur.IP = rec.IP
+	}
+	return cur
+}
+
 // saveUnfoundMAC заносит MAC в таблицу «не найденных» только если его там ещё нет
-// (insert-once). При повторном появлении обновляется только LastSeen.
+// (insert-once). При повторном появлении обновляется только LastSeen. Логика
+// слияния вынесена в mergeUnfoundRecord, чтобы не дублировать её в пакетной записи.
 func saveUnfoundMAC(macAddr string, rec UnfoundRecord) error {
 	key := []byte(macToKey(macAddr))
 	return db.Update(func(tx *bbolt.Tx) error {
@@ -600,38 +629,13 @@ func saveUnfoundMAC(macAddr string, rec UnfoundRecord) error {
 		if err != nil {
 			return err
 		}
-		existing := b.Get(key)
-		if existing == nil {
-			rec.FirstSeen = rec.LastSeen
-			data, err := json.Marshal(rec)
-			if err != nil {
+		var cur UnfoundRecord
+		if existing := b.Get(key); existing != nil {
+			if err := json.Unmarshal(existing, &cur); err != nil {
 				return err
 			}
-			return b.Put(key, data)
 		}
-		// MAC уже есть — обновляем LastSeen/LastSwitch/LastPort и, если
-		// классификация изменилась, Reason/Neighbor (например external -> internal).
-		var cur UnfoundRecord
-		if err := json.Unmarshal(existing, &cur); err != nil {
-			return err
-		}
-		cur.LastSeen = rec.LastSeen
-		if rec.LastSwitch != "" {
-			cur.LastSwitch = rec.LastSwitch
-		}
-		if rec.LastPort != "" {
-			cur.LastPort = rec.LastPort
-		}
-		if rec.Reason != "" {
-			cur.Reason = rec.Reason
-		}
-		if rec.Neighbor != "" {
-			cur.Neighbor = rec.Neighbor
-		}
-		if rec.IP != "" {
-			cur.IP = rec.IP
-		}
-		data, err := json.Marshal(cur)
+		data, err := json.Marshal(mergeUnfoundRecord(cur, rec))
 		if err != nil {
 			return err
 		}

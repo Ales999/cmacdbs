@@ -205,7 +205,6 @@ func collectDataAndSave() {
 	for len(queue) > 0 {
 		var batchWg sync.WaitGroup
 		currentBatch := queue
-		queue = nil
 
 		resultCh := make(chan switchResult, len(currentBatch))
 
@@ -466,7 +465,11 @@ func collectDataAndSave() {
 			return err
 		}
 		for _, u := range updates {
-			data, _ := json.Marshal(u.record)
+			data, err := json.Marshal(u.record)
+			if err != nil {
+				log.Printf("Error marshaling MAC %s: %v", u.macAddr, err)
+				continue
+			}
 			if err := b.Put([]byte(macToKey(u.macAddr)), data); err != nil {
 				log.Printf("Error saving MAC %s: %v", u.macAddr, err)
 			}
@@ -486,39 +489,14 @@ func collectDataAndSave() {
 		}
 		for _, rec := range unfoundRecords {
 			key := []byte(macToKey(rec.MacAddress))
-			existing := b.Get(key)
-			if existing == nil {
-				rec.FirstSeen = rec.LastSeen
-				data, err := json.Marshal(rec)
-				if err != nil {
-					return err
-				}
-				if err := b.Put(key, data); err != nil {
-					return err
-				}
-				continue
-			}
 			var cur UnfoundRecord
-			if err := json.Unmarshal(existing, &cur); err != nil {
-				return err
+			if existing := b.Get(key); existing != nil {
+				if err := json.Unmarshal(existing, &cur); err != nil {
+					return err
+				}
 			}
-			cur.LastSeen = rec.LastSeen
-			if rec.LastSwitch != "" {
-				cur.LastSwitch = rec.LastSwitch
-			}
-			if rec.LastPort != "" {
-				cur.LastPort = rec.LastPort
-			}
-			if rec.Reason != "" {
-				cur.Reason = rec.Reason
-			}
-			if rec.Neighbor != "" {
-				cur.Neighbor = rec.Neighbor
-			}
-			if rec.IP != "" {
-				cur.IP = rec.IP
-			}
-			data, err := json.Marshal(cur)
+			// Логика insert-once (FirstSeen/обновление полей) вынесена в mergeUnfoundRecord.
+			data, err := json.Marshal(mergeUnfoundRecord(cur, rec))
 			if err != nil {
 				return err
 			}
