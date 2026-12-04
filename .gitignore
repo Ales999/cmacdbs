@@ -18,6 +18,9 @@
 !README.md
 !LICENSE
 
+# Go-Linter config
+!.golangci.yml
+
 # !Makefile
 !cmacdbcfg.yaml.example
 
