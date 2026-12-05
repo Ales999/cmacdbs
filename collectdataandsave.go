@@ -99,6 +99,7 @@ func collectFromSwitch(acc *cisaccs.CisAccount, swName string) switchResult {
 			CDPNeighbors: cdpMap,
 			CDPLines:     cdpOut,
 			ARP:          arpOut,
+			SelfMacs:     parseSelfMacs(output1),
 		},
 	}
 }
@@ -230,13 +231,14 @@ func collectDataAndSave() {
 			allCollected = append(allCollected, res.data)
 
 			vlansWithMacs := vlanSet(res.data.MACs)
+			arpByVlan := arpMacsByVlan(res.data.ARP)
 			for _, sv := range res.data.SVIs {
 				if sv.Status != "up" || sv.Protocol != "up" {
 					continue
 				}
-				if vlansWithMacs[sv.VlanID] {
-					// VLAN занят динамическим MAC — обновляем метку видимости и
-					// убираем SVI из пустых, если был помечен.
+				if sviVlanOccupied(vlansWithMacs, arpByVlan, sv.VlanID) {
+					// VLAN занят динамическим MAC или устройством по ARP — обновляем
+					// метку видимости и убираем SVI из пустых, если был помечен.
 					sviSeenUpdates = append(sviSeenUpdates, sviSeenUpdate{switchID: res.data.SwitchName, vlanID: sv.VlanID, hasMac: true, now: now})
 					emptySVIDeletes = append(emptySVIDeletes, sviEmptyDelete{switchID: res.data.SwitchName, vlanID: sv.VlanID})
 				} else {
@@ -318,6 +320,17 @@ func collectDataAndSave() {
 	// раз — иначе это O(N*M) и основная причина замедления после добавления ARP.
 	arpIpByMac := buildArpIpIndex(allArpLines)
 
+	// Владельцы «своих» MAC (SVI-шлюз / базовый MAC): mac -> локация на комутаторе,
+	// где он static на Switch/Local/CPU. Строится по всем комутаторам, чтобы
+	// закреплять self-MAC за комутатором-владельцем, а не показывать его
+	// «перемещение» между нисходящими, где тот же MAC обучается dynamic на линк-портах.
+	selfMacByMac := make(map[string]macLocation)
+	for _, data := range allCollected {
+		for mac, iface := range data.SelfMacs {
+			selfMacByMac[mac] = macLocation{switchName: data.SwitchName, iface: iface}
+		}
+	}
+
 	// First pass: собрать все локации (switch, порт) для каждого MAC.
 	type macInfo struct {
 		locations []macLocation
@@ -381,6 +394,14 @@ func collectDataAndSave() {
 				endpoint = &info.locations[i]
 				break
 			}
+		}
+
+		// «Свой» MAC комутатора (SVI-шлюз / базовый MAC) не должен «перемещаться»
+		// между нисходящими — закрепляем его за комутатором-владельцем (где он
+		// static на Switch/Local/CPU). Это переопределяет найденную локацию, в т.ч.
+		// если у MAC не было access-локаций (endpoint == nil).
+		if sm, ok := selfMacByMac[macAddr]; ok {
+			endpoint = &macLocation{switchName: sm.switchName, iface: sm.iface}
 		}
 
 		if endpoint != nil {

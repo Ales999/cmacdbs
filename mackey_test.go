@@ -85,6 +85,38 @@ func TestMacCandidateKeys(t *testing.T) {
 	}
 }
 
+// TestParseSelfMacs проверяет извлечение «своих» MAC (static на Switch/Local/CPU)
+// из raw-выводу sh mac address-table и отсев остальных записей.
+func TestParseSelfMacs(t *testing.T) {
+	raw := []string{
+		"3830      0008.e3ff.fc44    static ip,ipx,assigned,other Switch",
+		"2670      0008.e3ff.fc44    static ip,ipx,assigned,other Switch",
+		"10          aabb.cc00.1030   static ip,ipx,assigned,other Local",
+		"594         f433.9234.d502   STATIC      Vl594",
+		"3830        24e9.b31f.8279   dynamic ip,ipx,assigned,other Port-channel25",
+		"     # comment line",
+		"",
+	}
+	got := parseSelfMacs(raw)
+
+	if len(got) != 2 {
+		t.Fatalf("количество self-MAC = %d, want 2; получено: %v", len(got), got)
+	}
+	if got["0008e3fffc44"] != "Switch" {
+		t.Errorf("0008e3fffc44: iface = %q, want Switch", got["0008e3fffc44"])
+	}
+	if got["aabbcc001030"] != "Local" {
+		t.Errorf("aabbcc001030: iface = %q, want Local", got["aabbcc001030"])
+	}
+	// static на VlXXX (SVI-шлюз на Cat9k) и dynamic на линке — не self-MAC.
+	if _, ok := got["f4339234d502"]; ok {
+		t.Errorf("f4339234d502 (static Vl594) не должен быть self-MAC")
+	}
+	if _, ok := got["24e9b31f8279"]; ok {
+		t.Errorf("24e9b31f8279 (dynamic) не должен быть self-MAC")
+	}
+}
+
 func TestSearchMacHistory(t *testing.T) {
 	newTestDB(t)
 	rec := MacRecord{

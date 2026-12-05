@@ -96,10 +96,17 @@ type SwitchMACData struct {
 	// `sh cdp entry * | i Device|Interface`. Нужен для резолвинга линк-портов
 	// (в т.ч. Port-Channel) до соседнего хоста через nxthst.FindNextPortbyMac.
 	CDPLines []string
-	// ARP — вывод `sh arp` на коммутаторе. Нужен, чтобы привязать IP-адрес к
+	// ARP — вывод `sh arp` на комутаторе. Нужен, чтобы привязать IP-адрес к
 	// MAC-адресу конечной точки через cisaccs.CisFindArp (MAC из таблицы MAC
 	// напрямую IP не содержит, привязка хранится в ARP-таблице).
 	ARP []string
+	// SelfMacs — «свои» MAC-адреса комутатора (SVI-шлюз / базовый MAC), стоящие
+	// static на порту Switch/Local/CPU в raw-вывод шmac-таблицы. Ключ — канонический
+	// MAC, значение — интерфейс (Switch/Local/CPU). ParseMacLine отфильтровывает
+	// такие MAC как конечные хосты, поэтому свой источник — raw-вывод. Нужен,
+	// чтобы закреплять self-MAC за комутатором-владельцем, а не показывать его
+	// «перемещение» между нисходящими, где тот же MAC обучается dynamic на линк-портах.
+	SelfMacs map[string]string
 }
 
 type CDPNeighbor struct {
@@ -556,6 +563,28 @@ func portIsLink(iface string) bool {
 	return false
 }
 
+// selfMacRe ловит «свой» MAC комутатора — статический MAC на порту
+// Switch/Local/CPU (SVI-шлюз на Cat4500 и базовый MAC). Нужен, чтобы
+// определять владельцев self-MAC по raw-выводу `sh mac address-table`, который
+// ParseMacLine отфильтровывает как конечные хосты. Группа 1 — MAC, группа 2 —
+// интерфейс (Switch/Local/CPU).
+var selfMacRe = regexp.MustCompile(`(?i)^\s*\S+\s+(\S+)\s+(?:dynamic|static)\s+(?:ip\S+\s+)?(switch|local|cpu)\s*$`)
+
+// parseSelfMacs возвращает «свои» MAC-адреса комутатора из raw-вывода
+// `sh mac address-table`: static на Switch/Local/CPU. Ключ — канонический MAC,
+// значение — интерфейс, где он зафиксирован.
+func parseSelfMacs(lines []string) map[string]string {
+	out := make(map[string]string)
+	for _, line := range lines {
+		m := selfMacRe.FindStringSubmatch(strings.TrimSpace(line))
+		if len(m) < 2 {
+			continue
+		}
+		out[macToKey(m[1])] = m[2]
+	}
+	return out
+}
+
 func vlanSet(macs []cisaccs.MacLineData) map[int]bool {
 	s := make(map[int]bool)
 	for _, m := range macs {
@@ -565,6 +594,55 @@ func vlanSet(macs []cisaccs.MacLineData) map[int]bool {
 		}
 	}
 	return s
+}
+
+// arpVlanRe ловит номер VLAN из интерфейса ARP-таблицы («Vlan2670», «Vl2670»).
+var arpVlanRe = regexp.MustCompile(`(?i)^(?:vl|vlan)(\d+)$`)
+
+// arpMacsByVlan строит по-комутаторски «VLAN → набор канонических MAC» из вывода
+// `sh arp`. Нужен, чтобы определять занятость VLAN не только по динамическим MAC
+// в таблице MAC-адресов, но и по ARP: на комутаторе-ядре MAC-таблица часто не
+// содержит MAC хостов ( они обучаются на нисходящих комутаторах), а ARP показывает
+// реальные конечные точки в VLAN. Именно это ловит баг, когда SVI занят по ARP,
+// но пуст по MAC-таблице.
+func arpMacsByVlan(arpLines []string) map[int]map[string]bool {
+	out := make(map[int]map[string]bool)
+	for _, line := range arpLines {
+		res := arpLineRe.FindStringSubmatch(strings.TrimSpace(line))
+		if len(res) < 3 || res[2] == "Incomplete" {
+			continue
+		}
+		v := arpVlanRe.FindStringSubmatch(strings.TrimSpace(res[3]))
+		if len(v) < 2 {
+			continue
+		}
+		vlan, err := strconv.Atoi(v[1])
+		if err != nil {
+			continue
+		}
+		mac := macToKey(res[2])
+		if out[vlan] == nil {
+			out[vlan] = make(map[string]bool)
+		}
+		out[vlan][mac] = true
+	}
+	return out
+}
+
+// arpOccupied сообщает, занят ли VLAN реальными устройствами по ARP: если в ARP
+// VLAN ≥2 различных MAC (gateway SVI + хотя бы одно устройство), VLAN занят. Один
+// MAC — это сам SVI (свой IP → свой gateway-MAC), такой VLAN может быть пустым.
+func arpOccupied(arpMacs map[string]bool) bool {
+	return len(arpMacs) >= 2
+}
+
+// sviVlanOccupied решает, занят ли VLAN (не кандидат в пустые SVI): занят, если
+// в нём есть динамический MAC в таблице MAC-адресов ИЛИ реальное устройство по ARP.
+func sviVlanOccupied(vlansWithMacs map[int]bool, arpByVlan map[int]map[string]bool, vlanID int) bool {
+	if vlansWithMacs[vlanID] {
+		return true
+	}
+	return arpOccupied(arpByVlan[vlanID])
 }
 
 func loadMacRecord(macAddr string) (*MacRecord, error) {
