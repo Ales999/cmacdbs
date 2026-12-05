@@ -16,11 +16,16 @@ neighbours detail`, `sh arp`), находит CDP-соседей и, если с
 - Привязка MAC → IP через ARP-таблицу комутаторов.
 - Классификация «не найденных» MAC: линк в управляемую область (internal) или
   за её пределы (external).
-- Определение пустых VLAN (SVI), которые без динамических MAC дольше месяца.
+- Определение пустых VLAN (SVI), которые дольше месяца без динамических MAC в таблице и без устройств в ARP-таблице.
 - Построение CDP-топологии сети и отслеживание недоступности комутаторов.
 - Хранение сводки последнего сбора данных (для просмотра после запусков в cron).
 - Поиск по MAC или IP в уже собранной базе.
 - Подсчёт количества оборудования (комутаторов) в базе.
+
+## Особенности работы
+
+- «Свои» MAC-адреса комутатора (SVI-шлюз / базовый MAC, `static` на порту `Switch`/`Local`/`CPU`) закрепляются в `MacHistory` за комутатором-владельцем и не «перемещаются» между нисходящими, где тот же MAC обучается `dynamic` на линк-портах.
+- Пустым SVI считается VLAN, который дольше месяца без динамических MAC в собственной таблице MAC-адресов и без устройств в ARP-таблице этого же комутатора. На комутаторах-ядрах MAC-адреса хостов часто обучаются на нисходящих комутаторах, а не здесь, поэтому в качестве признака занятости используется и ARP-таблица.
 
 ## Конфигурация
 
@@ -101,9 +106,9 @@ cmacdbs 10.0.0.1
 
 | Бакет           | Содержимое |
 |-----------------|------------|
-| `MacHistory`    | MAC-адрес, привязанный IP, текущее место нахождения (комутатор/порт) и история перемещений. |
+| `MacHistory`    | MAC-адрес, привязанный IP, текущее место нахождения (комутатор/порт) и история перемещений. «Свои» MAC (SVI-шлюз / базовый MAC) закрепляются за комутатором-владельцем. |
 | `UnfoundMAC`    | MAC, не резолвящиеся в конечную точку (линк за пределами управляемой области). |
-| `EmptySVIs`     | Пустые SVI (VLAN без динамических MAC дольше месяца). |
+| `EmptySVIs`     | Пустые SVI (VLAN без динамических MAC и без устройств в ARP дольше месяца). |
 | `SVIVlanSeen`   | Когда последний раз видели MAC на VLAN и когда VLAN впервые наблюдали. |
 | `Topology`      | Снимок CDP-топологии каждого комутатора (hostname, соседи, время скана). Используется для подсчёта оборудования (`-i`). |
 | `CollectStats`  | Сводка последнего **успешного** сбора данных (один ключ `latest`). Используется для `-s`. Сводка перезаписывается целиком только если запуск отсканировал >0 комутаторов; при 0 комутаторов (напр. cron без env) сохраняются старые числа и дата успешного скана, обновляется лишь `last_scan_time` — так видно, что сбор запускался, но ничего не собрал. Содержит `scan_time` (последний успешный скан), `last_scan_time` (последний запуск сбора), а также даты подсчёта пустых SVI. |
@@ -116,9 +121,9 @@ cmacdbs 10.0.0.1
 
 | файл | отвечает за |
 |------|--------------|
-| `main.go` | Точка входа и CLI (kong): аргумент `<search>` и флаги, `main()`. Поиск по MAC/IP: `searchMacOrIp`, `searchByMAC`, `searchByIP`, `formatMacResult`. Нормализация и форматирование ключей: `macToKey`, `normalizeMAC`, `normalizeIP`, `macToCisco`, `formatMAC`, `macCandidateKeys`. Чтение записей БД: `loadMacRecord`, `loadUnfoundMAC`, `loadSVIVlanSeen` и их write-версии (`saveUnfoundMAC`, `saveEmptySVI`, `saveSVIVlanSeen`). Парсинг CDP для топологии: `parseCDPNeighbors`. Вспогательные: `vlanSet`, `portIsLink`, `buildArpIpIndex`, `resolveArpIP`, `ts`, `debugf`. |
+| `main.go` | Точка входа и CLI (kong): аргумент `<search>` и флаги, `main()`. Поиск по MAC/IP: `searchMacOrIp`, `searchByMAC`, `searchByIP`, `formatMacResult`. Нормализация и форматирование ключей: `macToKey`, `normalizeMAC`, `normalizeIP`, `macToCisco`, `formatMAC`, `macCandidateKeys`. Чтение записей БД: `loadMacRecord`, `loadUnfoundMAC`, `loadSVIVlanSeen` и их write-версии (`saveUnfoundMAC`, `saveEmptySVI`, `saveSVIVlanSeen`). Парсинг CDP для топологии: `parseCDPNeighbors`. Вспомогательные: `vlanSet`, `arpMacsByVlan`, `arpOccupied`, `sviVlanOccupied`, `parseSelfMacs`, `portIsLink`, `buildArpIpIndex`, `resolveArpIP`, `ts`, `debugf`. |
 | `config.go` | Загрузка конфига программы: структура `configData` (`startsw`, `db`) и `loadConfig`. |
-| `collectdataandsave.go` | Ядро сбора: `collectFromSwitch` (SSH-запросы к устройству), BFS-обход сети, классификация линк-MAC (`linkMACReason`). Сводка сбора: `CollectStats`, `toSviSummaryList`, `saveCollectStats`, `loadCollectStats`, `formatCollectStats`, `showLastStats`, `showEmptySVIsBySwitch`, `sviVlanLabel`. |
+| `collectdataandsave.go` | Ядро сбора: `collectFromSwitch` (SSH-запросы к устройству и self-MAC), BFS-обход сети, классификация линк-MAC (`linkMACReason`) и занятости SVI (`sviVlanOccupied`), закрепление self-MAC за владельцем. Сводка сбора: `CollectStats`, `toSviSummaryList`, `saveCollectStats`, `loadCollectStats`, `formatCollectStats`, `showLastStats`, `showEmptySVIsBySwitch`, `sviVlanLabel`. |
 | `topology.go` | Бакет `Topology`: `TopologySwitch`, `buildTopology`, `saveTopologySwitch(es)`, `reconcileTopology` (учёт пропущенных запусков). Инвентаризация: `countSwitches` (ключ `-i`). Метки видимости MAC по VLAN: `applySVISeenUpdates`, `sviIsEmptyConfirmed`. |
 
 ### Подпакет резолвинга линк-портов (`nxthst/`)
