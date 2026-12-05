@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -157,7 +158,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Ошибка открытия БД: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	// Режим инвентаризации: только читаем базу, сканирование устройств не нужно.
 	if cli.CountSwitches {
@@ -263,50 +264,62 @@ func searchByMAC(raw string) string {
 	return fmt.Sprintf("MAC %s не найден в базе", formatMAC(key))
 }
 
+// errSearchFound — sentinel-ошибка для раннего выхода из bbolt ForEach:
+// ForEach прерывается только на не-nil ошибке, поэтому первый найденный
+// совпадающий записи возвращаем её, чтобы не сканировать бакет до конца.
+var errSearchFound = errors.New("search: record found")
+
+// hasContent сообщает, есть ли у записи MacRecord хоть какая-то информация о
+// местоположении (текущий порт или история перемещений).
+func (r *MacRecord) hasContent() bool {
+	return r.Current.SwitchID != "" || len(r.History) > 0
+}
+
 // searchByIP ищет MAC по привязанному IP-адресу в MacHistory и UnfoundMAC и
-// формирует текст отчёта. Вторичного индекса по IP нет, поэтому оба бакета
-// перебираются полностью (размер порядка тысяч записей — для одиночного
-// поиска в CLI приемлемо). IP хранится и у конечных точек (MacHistory), и у
-// «не найденных» MAC (UnfoundMAC — линк за пределами области, но ARP-привязка
-// на коммутаторе есть), поэтому ищем в обоих. Приоритет — запись с историей.
+// формирует текст отчёта. Вторичного индекса по IP нет, поэтому бакеты
+// перебираются построчно (размер порядка тысяч записей — для одиночного
+// поиска в CLI приемлемо); при первом совпадении скан бакета прерывается
+// sentinel-ошибкой errSearchFound. IP хранится и у конечных точек (MacHistory),
+// и у «не найденных» MAC (UnfoundMAC — линк за пределами области, но ARP-
+// привязка на коммутаторе есть), поэтому ищем в обоих. Приоритет — запись
+// MacHistory с непустым местоположением; если такой нет, показываем UnfoundMAC.
 func searchByIP(canonicalIP string) string {
 	var macRec *MacRecord
 	var unfRec *UnfoundRecord
-	found := false
 	err := db.View(func(tx *bbolt.Tx) error {
 		// MacHistory — первичный вариант с историей перемещений.
 		if b := tx.Bucket(bucketName); b != nil {
 			if err := b.ForEach(func(_k, v []byte) error {
-				if found {
-					return nil
-				}
 				var r MacRecord
 				if err := json.Unmarshal(v, &r); err != nil {
 					return nil
 				}
 				if strings.EqualFold(strings.TrimSpace(r.IP), canonicalIP) {
 					macRec = &r
-					found = true
+					return errSearchFound
 				}
 				return nil
-			}); err != nil {
+			}); err != nil && !errors.Is(err, errSearchFound) {
 				return err
 			}
 		}
-		// UnfoundMAC — проверяем, только если IP ещё не нашли в MacHistory.
-		if !found {
+		// UnfoundMAC — проверяем, только если в MacHistory нет записи
+		// с непустым местоположением для этого IP.
+		if macRec == nil || !macRec.hasContent() {
 			if b := tx.Bucket(unfoundBucket); b != nil {
-				return b.ForEach(func(_k, v []byte) error {
+				if err := b.ForEach(func(_k, v []byte) error {
 					var r UnfoundRecord
 					if err := json.Unmarshal(v, &r); err != nil {
 						return nil
 					}
 					if strings.EqualFold(strings.TrimSpace(r.IP), canonicalIP) {
 						unfRec = &r
-						found = true
+						return errSearchFound
 					}
 					return nil
-				})
+				}); err != nil && !errors.Is(err, errSearchFound) {
+					return err
+				}
 			}
 		}
 		return nil
@@ -314,11 +327,11 @@ func searchByIP(canonicalIP string) string {
 	if err != nil {
 		return fmt.Sprintf("Ошибка чтения БД: %v", err)
 	}
-	if !found {
-		return fmt.Sprintf("IP %s не найден в базе", canonicalIP)
-	}
-	if macRec != nil && (macRec.Current.SwitchID != "" || len(macRec.History) > 0) {
+	if macRec != nil && macRec.hasContent() {
 		return formatMacResult(macRec.MacAddress, macRec)
+	}
+	if unfRec == nil {
+		return fmt.Sprintf("IP %s не найден в базе", canonicalIP)
 	}
 	// IP найден у «не найденного» MAC — выводим его статус, как в searchByMAC.
 	var b strings.Builder

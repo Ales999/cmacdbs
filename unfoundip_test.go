@@ -18,7 +18,7 @@ func withTempDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
 	}
-	t.Cleanup(func() { d.Close(); os.Remove(path) })
+	t.Cleanup(func() { _ = d.Close(); _ = os.Remove(path) })
 	db = d
 }
 
@@ -99,6 +99,57 @@ func TestSearchByIPUnfoundShowsIP(t *testing.T) {
 	out = searchByIP("172.24.16.42")
 	if !strings.Contains(out, "Сейчас:") {
 		t.Errorf("expected MacHistory record to take priority, got:\n%s", out)
+	}
+}
+
+func TestSearchByIPFallsBackToUnfoundForEmptyMacHistory(t *testing.T) {
+	withTempDB(t)
+
+	// Запись MacHistory с привязанным IP, но без местоположения (пустые
+	// Current и History) — searchByIP не должен паниковать и обязан
+	// откатиться к записи UnfoundMAC с тем же IP.
+	if err := db.Update(func(tx *bbolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists(bucketName)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(macToKey("aabbccddeeff")), mustJSON(t, MacRecord{
+			MacAddress: "aabbccddeeff",
+			IP:         "10.9.8.7",
+		}))
+	}); err != nil {
+		t.Fatalf("put mac record: %v", err)
+	}
+	if err := saveUnfoundMAC("005056885711", UnfoundRecord{
+		MacAddress: "005056885711", LastSwitch: "dcx4500x", LastPort: "Po1",
+		Reason: "external", IP: "10.9.8.7", LastSeen: time.Now(),
+	}); err != nil {
+		t.Fatalf("saveUnfoundMAC: %v", err)
+	}
+
+	out := searchByIP("10.9.8.7")
+	for _, want := range []string{"MAC 00:50:56:88:57:11", "reason=external", "10.9.8.7"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("searchByIP output missing %q;\ngot:\n%s", want, out)
+		}
+	}
+
+	// Та же пустая запись MacHistory, но UnfoundMAC нет — честный not-found.
+	newTestDB(t)
+	if err := db.Update(func(tx *bbolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists(bucketName)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(macToKey("aabbccddeeff")), mustJSON(t, MacRecord{
+			MacAddress: "aabbccddeeff",
+			IP:         "10.9.8.7",
+		}))
+	}); err != nil {
+		t.Fatalf("put mac record: %v", err)
+	}
+	if out := searchByIP("10.9.8.7"); !strings.Contains(out, "не найден в базе") {
+		t.Errorf("expected not-found, got:\n%s", out)
 	}
 }
 

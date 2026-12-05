@@ -20,7 +20,7 @@ func newTestDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bbolt open: %v", err)
 	}
-	t.Cleanup(func() { d.Close(); os.Remove(path) })
+	t.Cleanup(func() { _ = d.Close(); _ = os.Remove(path) })
 	db = d
 }
 
