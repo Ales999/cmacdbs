@@ -30,23 +30,33 @@ func TestFindNextPortbyMacIntegration(t *testing.T) {
 		"Interface: TenGigabitEthernet1/1/5,  Port ID (outgoing port): TenGigabitEthernet2/1/5",
 		"Device ID: server1.mydomain.internal",
 		"Interface: TenGigabitEthernet1/1/9,  Port ID (outgoing port): Ethernet1/33",
+		// Аномалия: члену Po16 соответствуют CDP-соседи с разными именами.
+		"Group: 16",
+		"Port: TenGigabitEthernet1/1/6",
+		"Device ID: hostA",
+		"Interface: TenGigabitEthernet1/1/6,  Port ID (outgoing port): Ethernet1/1",
+		"Device ID: hostB",
+		"Interface: TenGigabitEthernet1/1/6,  Port ID (outgoing port): Ethernet1/2",
 	}
 
 	cases := []struct {
-		iface     string
-		wantFound bool
-		wantHost  string
+		iface       string
+		wantFound   bool
+		wantHost    string
+		wantAnomaly bool
 	}{
-		{"Po14", true, "myswcm36"},
-		{"Port-channel14", true, "myswcm36"},
-		{"Po15", true, "myswcm37"},
-		{"TenGigabitEthernet1/1/9", true, "server1"},
-		{"TenGigabitEthernet1/1/4", true, "myswcm37"},
+		{"Po14", true, "myswcm36", false},
+		{"Port-channel14", true, "myswcm36", false},
+		{"Po15", true, "myswcm37", false},
+		{"TenGigabitEthernet1/1/9", true, "server1", false},
+		{"TenGigabitEthernet1/1/4", true, "myswcm37", false},
+		{"Po16", false, "", true},
 	}
 	for _, c := range cases {
-		found, host := nxthst.FindNextPortbyMac(filtered, nxthst.NewLocMacLineData("", "", c.iface))
-		if found != c.wantFound || host != c.wantHost {
-			t.Errorf("iface %q: got found=%v host=%q, want found=%v host=%q", c.iface, found, host, c.wantFound, c.wantHost)
+		found, host, anomaly := nxthst.FindNextPortbyMac(filtered, nxthst.NewLocMacLineData("", "", c.iface))
+		if found != c.wantFound || host != c.wantHost || anomaly != c.wantAnomaly {
+			t.Errorf("iface %q: got found=%v host=%q anomaly=%v, want found=%v host=%q anomaly=%v",
+				c.iface, found, host, anomaly, c.wantFound, c.wantHost, c.wantAnomaly)
 		}
 	}
 }

@@ -23,7 +23,13 @@ func NewLocMacLineData(
 	}
 }
 
-func FindNextPortbyMac(txtlines []string, fmi *LocMacLineData) (bool, string) {
+// FindNextPortbyMac по локальному интерфейсу и выводу CDP/etherchannel
+// находит удалённый хост. Возвращает found (хост найден), remoteHost (имя
+// хоста в нижнем регистре) и anomaly — отдельный признак аномалии: членам
+// одного Port-Channel соответствуют CDP-соседи с разными именами. Аномалия
+// не кодируется через строку результата: при ней found=false, remoteHost
+// пуст, а решение об обработке принимает вызывающий код.
+func FindNextPortbyMac(txtlines []string, fmi *LocMacLineData) (found bool, remoteHost string, anomaly bool) {
 
 	// Найденный интерфейс на текущем хосте
 	curriface := ConvertLongIfaceName(fmi.iface)
@@ -86,8 +92,7 @@ func FindNextPortbyMac(txtlines []string, fmi *LocMacLineData) (bool, string) {
 
 		}
 		if foundmultihost {
-			//fmt.Println("Обнаружена аномалия - много хостов, завершение")
-			return false, "Обнаружена аномалия - много хостов, завершение"
+			return false, "", true
 		}
 	} else { // Если это не Port-Channel, а обычный порт.
 
@@ -105,10 +110,10 @@ func FindNextPortbyMac(txtlines []string, fmi *LocMacLineData) (bool, string) {
 			}
 		}
 		if !cdpmathfound {
-			return false, ""
+			return false, "", false
 		}
 
 	}
-	return true, strings.ToLower(hstremote)
+	return true, strings.ToLower(hstremote), false
 
 }
