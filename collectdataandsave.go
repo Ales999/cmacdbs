@@ -172,8 +172,8 @@ func collectDataAndSave() {
 	// и держим все временные метки записей согласованными.
 	now := time.Now()
 
-	cisFile := getHostsFile()
-	pwdFile := getPasswdFile()
+	cisFile := cli.CisFileName
+	pwdFile := cli.PwdFileName
 
 	acc := cisaccs.NewCisAccount(cisFile, pwdFile)
 

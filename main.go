@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,6 +45,9 @@ var cli struct {
 // Значение устанавливается из конфига в main() (loadConfig), чтобы не править
 // бинарь на боевом сервере.
 var rootSwitches []string
+
+// Формат вывода времени (день-месяц-год время)
+const tsLayout = "02-01-2006 15:04:05"
 
 type Visit struct {
 	SwitchID  string    `json:"switch_id"`
@@ -127,8 +132,8 @@ var (
 	sviSeenBucket   = []byte("SVIVlanSeen")
 	isScanning      bool
 	scanMu          sync.Mutex
-	// debugEnabled управляет выводом записей [debug] (флаг -d).
-	debugEnabled bool
+	// debugLog — логгер отладочных записей (флаг -d); nil, если отладка выключена.
+	debugLog *slog.Logger
 )
 
 // emptySVIDays — сколько дней SVI должен оставаться без динамических MAC-адресов,
@@ -144,8 +149,11 @@ func main() {
 		kong.UsageOnError(),
 	)
 
-	// Включает/выключает вывод записей [debug].
-	debugEnabled = cli.Debug
+	// При флаге -d включаем отладочные записи: slog с уровнем Debug.
+	if cli.Debug {
+		debugLog = slog.New(slog.NewTextHandler(os.Stderr,
+			&slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
 
 	// Загружаем настройки из конфига (root-комутаторы и путь к БД). При ошибке
 	// открытия/чтения конфига — завершаем программу с сообщением об ошибке.
@@ -203,8 +211,8 @@ func main() {
 
 // debugf выводит отладочную запись только когда включена отладка (флаг -d).
 func debugf(format string, args ...any) {
-	if debugEnabled {
-		log.Printf("[debug] "+format, args...)
+	if debugLog != nil {
+		debugLog.Debug(fmt.Sprintf(format, args...), "debug", true)
 	}
 }
 
@@ -515,21 +523,7 @@ func ts(t time.Time) string {
 	if t.IsZero() {
 		return "-"
 	}
-	return t.Format("2006-01-02 15:04:05")
-}
-
-func getHostsFile() string {
-	if v := cli.CisFileName; v != "" {
-		return v
-	}
-	return "hosts.yaml"
-}
-
-func getPasswdFile() string {
-	if v := cli.PwdFileName; v != "" {
-		return v
-	}
-	return "groups.yaml"
+	return t.Format(tsLayout)
 }
 
 // macToKey приводит MAC к каноническому виду ключа БД: 12 hex-символов нижнего
