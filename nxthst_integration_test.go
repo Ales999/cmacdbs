@@ -37,6 +37,13 @@ func TestFindNextPortbyMacIntegration(t *testing.T) {
 		"Interface: TenGigabitEthernet1/1/6,  Port ID (outgoing port): Ethernet1/1",
 		"Device ID: hostB",
 		"Interface: TenGigabitEthernet1/1/6,  Port ID (outgoing port): Ethernet1/2",
+		// 9500: etherchannel detail даёт краткие «Twe…», cdp entry — длинное
+		// «TwentyFiveGigE…» и серийник nexus в Device ID.
+		"Group: 1",
+		"Port: Twe1/0/1",
+		"Port: Twe2/0/1",
+		"Device ID: nexus5548_1(XXXXXX12345)",
+		"Interface: TwentyFiveGigE1/0/1,  Port ID (outgoing port): Ethernet1/26",
 	}
 
 	cases := []struct {
@@ -51,6 +58,9 @@ func TestFindNextPortbyMacIntegration(t *testing.T) {
 		{"TenGigabitEthernet1/1/9", true, "server1", false},
 		{"TenGigabitEthernet1/1/4", true, "myswcm37", false},
 		{"Po16", false, "", true},
+		// 9500: Port-Channel с краткими «Twe…»-членами резолвится в nexus-хост
+		// (серийник в Device ID отрезан, TwentyFiveGigE нормализован в «Twe»).
+		{"Po1", true, "nexus5548_1", false},
 	}
 	for _, c := range cases {
 		found, host, anomaly := nxthst.FindNextPortbyMac(filtered, nxthst.NewLocMacLineData("", "", c.iface))

@@ -135,7 +135,7 @@ cmacdbs 10.0.0.1
 | `nxthst/FindNextPortbyMac.go` | Точка входа: `FindNextPortbyMac` — по локальному порту и CDP/Port-Channel определяет удалённый хост. |
 | `nxthst/parsecdp.go` | Парсинг `sh cdp entry * | i Device|Interface` (`parsecdp`). |
 | `nxthst/parsepch.go` | Парсинг Port-Channel / etherchannel `sh etherchannel detail \| i Group:\|Port:` (`parseprtch`). |
-| `nxthst/ConvertLongIfaceName.go` | Нормализация имён интерфейсов (`TenGigabitEthernet2/3/4` → `Ten2/3/4`, `Port-channel14` → `Po14`). |
+| `nxthst/ConvertLongIfaceName.go` | Нормализация имён интерфейсов к каноническому виду (первые 2 символа + номер порта: `TenGigabitEthernet2/3/4` → `Te2/3/4`, `FiftyGigE1/0/63` → `Fi1/0/63`, `Port-channel14` → `Po14`; исключение — `TwentyFiveGigE2/0/18` → `Twe2/0/18`). Краткие Cisco-аббревиатуры из вывода etherchannel/mac-таблиц (`Fif1/0/1`, `Te1/2/0/15`, `Twe1/0/1`) сходятся с тем же каноническим видом. |
 
 ### Тесты
 

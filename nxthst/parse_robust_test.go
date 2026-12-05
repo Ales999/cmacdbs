@@ -28,6 +28,33 @@ func TestParseprtchLargeBundle(t *testing.T) {
 	}
 }
 
+// TestParsecdpRealWorld проверяет парсинг реального вывода `sh cdp entry * | i
+// Device|Interface` с 9500: домен в Device ID отрезается, серийник nexus в
+// скобках вырезается (reNexus), длинные имена интерфейсов нормализуются
+// (TwentyFiveGigE* → «Twe…», GigabitEthernet* → «Gi…», Ethernet* → «Et…» —
+// style nexus в Port ID).
+func TestParsecdpRealWorld(t *testing.T) {
+	lines := []string{
+		"Device ID: jbl3650.dom.com",
+		"Interface: GigabitEthernet0/0,  Port ID (outgoing port): GigabitEthernet2/0/48",
+		"Device ID: nexus5548_1(XXXXXX12345)",
+		"Interface: TwentyFiveGigE1/0/16,  Port ID (outgoing port): Ethernet1/26",
+	}
+	got := parsecdp(lines)
+	want := []CdpLineData{
+		{Remname: "jbl3650", Locface: "Gi0/0", Remface: "Gi2/0/48"},
+		{Remname: "nexus5548_1", Locface: "Twe1/0/16", Remface: "Et1/26"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("expected %d entries, got %d: %v", len(want), len(got), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry %d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // TestParseRobustNoPanic проверяет, что «битые» строки вывода коммутатора не
 // роняют парсер паникой (index out of range) — см. REVIEW.md п.2.
 func TestParseRobustNoPanic(t *testing.T) {

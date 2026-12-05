@@ -6,7 +6,7 @@ import (
 )
 
 // reNexus вырезает серийный номер в скобках у hostname nexus-платформ
-// (nexus5548_1(SDI15620DSC) --> nexus5548_1). Паттерн статичный — компилируем один раз.
+// (nexus5548_1(XXXXXX12345) --> nexus5548_1). Паттерн статичный — компилируем один раз.
 var reNexus = regexp.MustCompile(`^([^(]+)(\(\S+)$`)
 
 type CdpLineData struct {
@@ -68,9 +68,9 @@ func parseCdpLine(idline string, ifacesline string) CdpLineData {
 
 		cmds = append(cmds, "sh cdp entry * | i  Device|Interface")
 
-		Device ID: CORE9500.local.ru
+		Device ID: MODE9500.dom.com
 		Interface: TenGigabitEthernet2/3/4,  Port ID (outgoing port): TwentyFiveGigE1/0/15
-		Device ID: ucsmgmtx-B.ocs.ru(FDO23260JDG)
+		Device ID: ucsmgmtx-B.dom.com(XXXX12345XX)
 		Interface: TenGigabitEthernet1/1/2,  Port ID (outgoing port): Ethernet1/33
 	*/
 

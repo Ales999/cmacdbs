@@ -14,20 +14,35 @@ var (
 
 // ConvertLongIfaceName - Convert long iface name to simple
 //
-// @Example:
+// Канонический вид — первые 2 символа имени + номер порта:
 //
-// TenGigabitEthernet2/3/4 --> Ten2/3/4
-// Port-channel14 --> Po14
+//	TenGigabitEthernet2/3/4  --> Te2/3/4
+//	TwentyFiveGigE1/0/16     --> Twe1/0/16
+//	GigabitEthernet1/0/9     --> Gi1/0/9
+//	FiftyGigE1/0/63          --> Fi1/0/63
+//	Port-channel14           --> Po14
+//
+// Исключение — TwentyFiveGigE* → «Twe…» (3 символа): краткая форма на
+// устройствах именно «Twe…» (вывод etherchannel detail), а reShort дал бы
+// «Te…», поэтому для префикса «Twe» (имена TwentyFiveGigE начинаются с него)
+// используется отдельная ветвь reTwe.
+//
+// Короткие Cisco-аббревиатуры из вывода etherchannel/mac-таблиц обычно
+// сходятся с каноническим видом автоматически: «Fif1/0/1» → «Fi1/0/1»
+// (reShort сматчит «Fi» + «f»), а «Te1/2/0/15», «Twe1/0/1», «Gi1/0/9»
+// не матчатся (после префикса сразу цифра) и возвращаются без изменений —
+// ровно как их длинные формы.
+//
+// TODO: если встретится платформа, где аббревиатура не сходится с
+// каноническим видом (например, «Tw…» для TwentyFiveGigE), добавить
+// явную ветвь по образцу Twe.
 func ConvertLongIfaceName(ifacename string) string {
-	// Convert TwentyFiveGigE2/0/18 --> Twe2/0/18
-	// TenGigabitEthernet1/1/3 --> Te1/1/3
-	// GigabitEthernet1/0/9 --> Gi1/0/9
 
 	var re *regexp.Regexp
 	switch {
 	case strings.HasPrefix(ifacename, "Port-channel"):
 		re = rePortChannel
-	case strings.HasPrefix(ifacename, "Twe"): // Using in cisco 9500 // TODO: нужна более стабильная проверка формата именования.
+	case strings.HasPrefix(ifacename, "Twe"): // Срабатывает на TwentyFiveGigE* (Cisco 9500): "Twe" + ntyFiveGigE + номер порта.
 		re = reTwe
 	default:
 		re = reShort
