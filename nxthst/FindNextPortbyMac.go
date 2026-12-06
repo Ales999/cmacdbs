@@ -25,10 +25,18 @@ func NewLocMacLineData(
 
 // FindNextPortbyMac по локальному интерфейсу и выводу CDP/etherchannel
 // находит удалённый хост. Возвращает found (хост найден), remoteHost (имя
-// хоста в нижнем регистре) и anomaly — отдельный признак аномалии: членам
-// одного Port-Channel соответствуют CDP-соседи с разными именами. Аномалия
-// не кодируется через строку результата: при ней found=false, remoteHost
-// пуст, а решение об обработке принимает вызывающий код.
+// хоста в нижний регистр) и anomaly — отдельный признак аномалии.
+//
+// Для обычного порта хост берется из первой CDP-записи с совпавшим Locface.
+//
+// Для Port-Channel несколько физических портов группы обычно ведут к ОДНОМУ
+// соседу (это видно и в CDP — одна и та же Device ID на разных интерфейсах);
+// такие записи считаются одним логическим линком — сосед возвращается один,
+// аномалии нет, даже если в CDP виден только один из портов группы. Аномалией
+// считается только случай, когда порты одной группы ведут к РАЗНЫМ хостам.
+//
+// Аномалия не кодируется через строку результата: при ней found=false,
+// remoteHost пуст, а решение об обработке принимает вызывающий код.
 func FindNextPortbyMac(txtlines []string, fmi *LocMacLineData) (found bool, remoteHost string, anomaly bool) {
 
 	// Найденный интерфейс на текущем хосте
@@ -65,34 +73,35 @@ func FindNextPortbyMac(txtlines []string, fmi *LocMacLineData) (found bool, remo
 	//fmt.Println("---=== -------------------- ===---")
 	var hstremote string
 
-	var foundmultihost bool // Явно что-то не то, раз много хостов
 	if nextpch {
-		//fmt.Println("Find ports in PrtCh", curriface)
+		// Собираем уникальные удалённые хосты, видимые через порты этой
+		// Port-Channel. Один и тот же сосед на разных физических портах — это
+		// один логический линк (аномалии нет); аномалией считаем только случай,
+		// когда порты группы ведут к РАЗНЫМ хостам.
+		remhosts := make(map[string]struct{})
 		for _, pccdpinfo := range pchinfos {
-			if strings.EqualFold(ConvertLongIfaceName(fmi.iface), pccdpinfo.GroupID) {
-				//fmt.Println(pccdpinfo.GroupPorts)
+			if strings.EqualFold(curriface, pccdpinfo.GroupID) {
 				for _, cdpinfo := range cdpinfos {
-					//hstremote = cdpinfo.Remname
 					for _, groupport := range pccdpinfo.GroupPorts {
 						if strings.EqualFold(cdpinfo.Locface, groupport) {
-							if cdpmathfound {
-								if !strings.EqualFold(hstremote, cdpinfo.Remname) {
-									foundmultihost = true
-								}
-							}
-							hstremote = cdpinfo.Remname
-							//fmt.Println("Next Host", hstremote)
 							cdpmathfound = true
+							remhosts[cdpinfo.Remname] = struct{}{}
 						}
-
 					}
 				}
-
 			}
-
 		}
-		if foundmultihost {
+		// Т.к. Port-Channel не найден или ни один её порт не совпал с CDP —
+		// хост не определён; не отдаём пустое имя как найденное.
+		if !cdpmathfound {
+			return false, "", false
+		}
+		if len(remhosts) > 1 {
 			return false, "", true
+		}
+		for h := range remhosts {
+			hstremote = h
+			break
 		}
 	} else { // Если это не Port-Channel, а обычный порт.
 

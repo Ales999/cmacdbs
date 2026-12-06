@@ -1,13 +1,8 @@
 package nxthst
 
 import (
-	"regexp"
 	"strings"
 )
-
-// reNexus вырезает серийный номер в скобках у hostname nexus-платформ
-// (nexus5548_1(XXXXXX12345) --> nexus5548_1). Паттерн статичный — компилируем один раз.
-var reNexus = regexp.MustCompile(`^([^(]+)(\(\S+)$`)
 
 type CdpLineData struct {
 	Remname string
@@ -86,22 +81,20 @@ func parseCdpLine(idline string, ifacesline string) CdpLineData {
 
 	hostname = cuttingIdLine[2]
 
-	// Если имя хоста содержит скобки с серийным номером (output cisco nexus this)
-	if strings.ContainsRune(hostname, '(') && strings.ContainsRune(hostname, ')') {
-		// Example: nexus5548_1(SDI15620DSC) --> nexus5548_1
-		res := reNexus.FindStringSubmatch(hostname)
-		if len(res) > 0 {
-			hostname = res[1]
-		}
+	// Отрезаем серийный номер в скобках (Cisco Nexus: host(XXXXXXXX) → host).
+	// Режем от первой «(», даже если скобки несбалансированы — так из
+	// «ucsmgmt-A(SSI2121015E» остается только «ucsmgmt-A».
+	if idx := strings.Index(hostname, "("); idx >= 0 {
+		hostname = hostname[:idx]
 	}
 
 	// Уберем домен если есть, оставим только имя хоста.
-	if strings.Contains(hostname, ".") {
-		cuttingOnlyName := strings.FieldsFunc(hostname, func(r rune) bool {
-			return r == '.'
-		})
-		hostname = cuttingOnlyName[0]
+	if idx := strings.Index(hostname, "."); idx >= 0 {
+		hostname = hostname[:idx]
 	}
+
+	// В нижний регистр — для единообразия сравнений с hosts.yaml.
+	hostname = strings.ToLower(hostname)
 
 	// Парсим строку Interfaces - разложим по частям.
 	// Ожидаем минимум 7 полей: "Interface:", локальный порт, "Port", "ID",
