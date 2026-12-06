@@ -30,7 +30,7 @@ func TestFindNextPortbyMacIntegration(t *testing.T) {
 		"Interface: TenGigabitEthernet1/1/5,  Port ID (outgoing port): TenGigabitEthernet2/1/5",
 		"Device ID: server1.mydomain.internal",
 		"Interface: TenGigabitEthernet1/1/9,  Port ID (outgoing port): Ethernet1/33",
-		// Аномалия: члену Po16 соответствуют CDP-соседи с разными именами.
+		// Po16: разные CDP-соседи на членах (аналог vPC) — одна сущность, не аомалия.
 		"Group: 16",
 		"Port: TenGigabitEthernet1/1/6",
 		"Device ID: hostA",
@@ -57,7 +57,10 @@ func TestFindNextPortbyMacIntegration(t *testing.T) {
 		{"Po15", true, "myswcm37", false},
 		{"TenGigabitEthernet1/1/9", true, "server1", false},
 		{"TenGigabitEthernet1/1/4", true, "myswcm37", false},
-		{"Po16", false, "", true},
+		// Po16 — разные соседи на портах одной группы (аналог vPC): одна сущность,
+		// поэтому найденный линк, не аомалия; representative-хост — первый по
+		// появлению (hostA → hosta).
+		{"Po16", true, "hosta", false},
 		// 9500: Port-Channel с краткими «Twe…»-членами резолвится в nexus-хост
 		// (серийник в Device ID отрезан, TwentyFiveGigE нормализован в «Twe»).
 		{"Po1", true, "nexus5548_1", false},

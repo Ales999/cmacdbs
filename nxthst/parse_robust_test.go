@@ -177,11 +177,14 @@ func TestFindNextPortbyMacPoMultiNeighbor(t *testing.T) {
 		"Port: Te2/1/25",
 	}
 	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po25"))
-	if found {
-		t.Errorf("found = true, want false for multi-neighbor Port-Channel; host=%q", host)
+	if !found {
+		t.Errorf("found = false, want true for multi-neighbor Port-Channel (one entity); host=%q", host)
 	}
-	if !anomaly {
-		t.Errorf("anomaly = false, want true for different neighbors on one Port-Channel")
+	if anomaly {
+		t.Errorf("anomaly = true, want false for different neighbors on one Port-Channel")
+	}
+	if host != "neighbor-a" {
+		t.Errorf("host = %q, want representative neighbor-a", host)
 	}
 }
 
@@ -334,11 +337,14 @@ func TestFindNextPortbyMacPoGroup14(t *testing.T) {
 		"Port: Te2/2/2",
 	}
 	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po14"))
-	if found {
-		t.Errorf("found = true, want false for multi-neighbor 8-port Po; host=%q", host)
+	if !found {
+		t.Errorf("found = false, want true for multi-neighbor 8-port Po (one entity); host=%q", host)
 	}
-	if !anomaly {
-		t.Errorf("anomaly = false, want true for different neighbors on one Port-Channel")
+	if anomaly {
+		t.Errorf("anomaly = true, want false for different neighbors on one Port-Channel")
+	}
+	if host != "alpha" {
+		t.Errorf("host = %q, want representative alpha", host)
 	}
 }
 
@@ -357,11 +363,16 @@ func TestFindNextPortbyMacDetailAnomaly(t *testing.T) {
 		"Interface: TwentyFiveGigE2/0/16,  Port ID (outgoing port): Ethernet1/26",
 	}
 	found, host, anomaly, detail := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po16"))
-	if found {
-		t.Errorf("found = true, want false for multi-neighbor Po; host=%q anomaly=%v", host, anomaly)
+	// Разные nexus-пиры на одной Po — одна сущность (vPC): найденный линк, не
+	// аомалия; representative-хост — первый по номеру порта (nexus5548_1).
+	if !found {
+		t.Errorf("found = false, want true for multi-neighbor Po (one entity); host=%q", host)
 	}
-	if !anomaly {
-		t.Errorf("anomaly = false, want true (two nexus peers on one Po)")
+	if anomaly {
+		t.Errorf("anomaly = true, want false (two nexus peers on one Po = one entity)")
+	}
+	if host != "nexus5548_1" {
+		t.Errorf("host = %q, want representative nexus5548_1", host)
 	}
 	wantSubstrings := []string{"Po16", "nexus5548_1", "Twe1/0/16", "nexus5548_2", "Twe2/0/16"}
 	for _, w := range wantSubstrings {
