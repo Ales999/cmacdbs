@@ -2,6 +2,7 @@ package nxthst
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -126,7 +127,7 @@ func TestFindNextPortbyMacPoNoMatch(t *testing.T) {
 		"Device ID: neighbor.dom.com",
 		"Interface: TenGigabitEthernet1/1/2,  Port ID (outgoing port): Ethernet1/33",
 	}
-	found, host, anomaly := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po99"))
+	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po99"))
 	if found {
 		t.Errorf("found = true, want false for missing Port-Channel; host=%q anomaly=%v", host, anomaly)
 	}
@@ -151,7 +152,7 @@ func TestFindNextPortbyMacPoSingleNeighbor(t *testing.T) {
 		"Port: Te1/1/25",
 		"Port: Te2/1/25",
 	}
-	found, host, anomaly := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po25"))
+	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po25"))
 	if !found {
 		t.Fatalf("found = false, want true; host=%q anomaly=%v", host, anomaly)
 	}
@@ -175,7 +176,7 @@ func TestFindNextPortbyMacPoMultiNeighbor(t *testing.T) {
 		"Port: Te1/1/25",
 		"Port: Te2/1/25",
 	}
-	found, host, anomaly := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po25"))
+	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po25"))
 	if found {
 		t.Errorf("found = true, want false for multi-neighbor Port-Channel; host=%q", host)
 	}
@@ -289,7 +290,7 @@ func TestFindNextPortbyMacPoGroup50(t *testing.T) {
 		"Port: Te2/1/4",
 		"Port: Te2/2/8",
 	}
-	found, host, anomaly := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po50"))
+	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po50"))
 	if !found {
 		t.Fatalf("found = false, want true; host=%q anomaly=%v", host, anomaly)
 	}
@@ -332,11 +333,72 @@ func TestFindNextPortbyMacPoGroup14(t *testing.T) {
 		"Port: Te2/1/27",
 		"Port: Te2/2/2",
 	}
-	found, host, anomaly := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po14"))
+	found, host, anomaly, _ := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po14"))
 	if found {
 		t.Errorf("found = true, want false for multi-neighbor 8-port Po; host=%q", host)
 	}
 	if !anomaly {
 		t.Errorf("anomaly = false, want true for different neighbors on one Port-Channel")
+	}
+}
+
+// TestFindNextPortbyMacDetailAnomaly проверяет detail для аомалии vPC: Po16,
+// два nexus-хоста на разных портах (EXAMPLES.md, CORE9500). detail должен
+// назвать обоих соседей и порты, на которых они видны — тогда в отладке
+// сразу видно, почему выбрана оценка «аномалия».
+func TestFindNextPortbyMacDetailAnomaly(t *testing.T) {
+	lines := []string{
+		"Group: 16",
+		"Port: Twe1/0/16",
+		"Port: Twe2/0/16",
+		"Device ID: nexus5548_1(SSI16120DSC)",
+		"Interface: TwentyFiveGigE1/0/16,  Port ID (outgoing port): Ethernet1/26",
+		"Device ID: nexus5548_2(SSI162501RT)",
+		"Interface: TwentyFiveGigE2/0/16,  Port ID (outgoing port): Ethernet1/26",
+	}
+	found, host, anomaly, detail := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po16"))
+	if found {
+		t.Errorf("found = true, want false for multi-neighbor Po; host=%q anomaly=%v", host, anomaly)
+	}
+	if !anomaly {
+		t.Errorf("anomaly = false, want true (two nexus peers on one Po)")
+	}
+	wantSubstrings := []string{"Po16", "nexus5548_1", "Twe1/0/16", "nexus5548_2", "Twe2/0/16"}
+	for _, w := range wantSubstrings {
+		if !strings.Contains(detail, w) {
+			t.Errorf("detail = %q, want substring %q", detail, w)
+		}
+	}
+}
+
+// TestFindNextPortbyMacDetailNoMatch проверяет detail, когда совпадений нет.
+func TestFindNextPortbyMacDetailNoMatch(t *testing.T) {
+	lines := []string{
+		"Device ID: neighbor.example.net",
+		"Interface: TenGigabitEthernet1/1/2,  Port ID (outgoing port): Ethernet1/33",
+	}
+	// Po99 не присутствует в etherchannel detail.
+	if _, _, _, detail := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Po99")); detail != "Po99: no CDP match" {
+		t.Errorf("detail = %q, want %q", detail, "Po99: no CDP match")
+	}
+	// Обычный порт без CDP.
+	if _, _, _, detail := FindNextPortbyMac(lines, NewLocMacLineData("", "", "Gi0/1")); detail != "Gi0/1: no CDP match" {
+		t.Errorf("detail = %q, want %q", detail, "Gi0/1: no CDP match")
+	}
+}
+
+// TestFindNextPortbyMacDetailSingle проверяет detail для обычного случая —
+// один найденный хост.
+func TestFindNextPortbyMacDetailSingle(t *testing.T) {
+	lines := []string{
+		"Device ID: server1.mydomain.internal",
+		"Interface: TenGigabitEthernet1/1/9,  Port ID (outgoing port): Ethernet1/33",
+	}
+	_, host, anomaly, detail := FindNextPortbyMac(lines, NewLocMacLineData("", "", "TenGigabitEthernet1/1/9"))
+	if host != "server1" || anomaly {
+		t.Errorf("host=%q anomaly=%v, want server1/false", host, anomaly)
+	}
+	if detail != "Te1/1/9: server1" {
+		t.Errorf("detail = %q, want %q", detail, "Te1/1/9: server1")
 	}
 }

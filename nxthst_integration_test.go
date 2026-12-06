@@ -63,7 +63,7 @@ func TestFindNextPortbyMacIntegration(t *testing.T) {
 		{"Po1", true, "nexus5548_1", false},
 	}
 	for _, c := range cases {
-		found, host, anomaly := nxthst.FindNextPortbyMac(filtered, nxthst.NewLocMacLineData("", "", c.iface))
+		found, host, anomaly, _ := nxthst.FindNextPortbyMac(filtered, nxthst.NewLocMacLineData("", "", c.iface))
 		if found != c.wantFound || host != c.wantHost || anomaly != c.wantAnomaly {
 			t.Errorf("iface %q: got found=%v host=%q anomaly=%v, want found=%v host=%q anomaly=%v",
 				c.iface, found, host, anomaly, c.wantFound, c.wantHost, c.wantAnomaly)

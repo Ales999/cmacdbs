@@ -127,10 +127,10 @@ func linkMACReason(linkLocs []macLocation, cdpLinesBySwitch map[string][]string,
 		if v, ok := cache[key]; ok {
 			return v, ""
 		}
-		found, remote, anomaly := nxthst.FindNextPortbyMac(cdpLinesBySwitch[loc.switchName], nxthst.NewLocMacLineData("", "", loc.iface))
+		found, remote, anomaly, detail := nxthst.FindNextPortbyMac(cdpLinesBySwitch[loc.switchName], nxthst.NewLocMacLineData("", "", loc.iface))
 		managed := found && hostNamesSet[strings.ToLower(remote)]
 		if debugCount < 15 {
-			debugf("link-only %s/%s -> CDP found=%v host=%q managed=%v anomaly=%v", loc.switchName, loc.iface, found, remote, managed, anomaly)
+			debugf("link-only %s/%s -> CDP found=%v host=%q managed=%v anomaly=%v — %s", loc.switchName, loc.iface, found, remote, managed, anomaly, detail)
 			debugCount++
 		}
 		cache[key] = managed
