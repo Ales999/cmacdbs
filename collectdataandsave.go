@@ -153,6 +153,81 @@ func linkMACReason(linkLocs []macLocation, cdpLinesBySwitch map[string][]string,
 	return res
 }
 
+// etherChannelIfaceNames извлекает имена интерфейсов Port-Channel из вывода
+// `sh etherchannel detail | i Group:|Port:`: имена групп (Group: N) и
+// участников (Port: X).
+func etherChannelIfaceNames(lines []string) []string {
+	var out []string
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "Group:"):
+			rest := strings.TrimSpace(strings.TrimPrefix(t, "Group:"))
+			if rest != "" && strings.Trim(rest, "0123456789") == "" {
+				out = append(out, "Po"+rest)
+			}
+		case strings.HasPrefix(t, "Port:"):
+			p := strings.TrimSpace(strings.TrimPrefix(t, "Port:"))
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// buildLinkIfaceBySwitch строит индекс линковых интерфейсов: switch ->
+// множество канонических имён интерфейсов, которые являются линками —
+// локальные интерфейсы CDP-соседей этого комутатора (CDPNeighbors) и
+// участники/группы Port-Channel (вывод etherchannel detail в CDPLines).
+func buildLinkIfaceBySwitch(allCollected []SwitchMACData) map[string]map[string]bool {
+	sets := make(map[string]map[string]bool)
+	for _, data := range allCollected {
+		set := sets[data.SwitchName]
+		if set == nil {
+			set = make(map[string]bool)
+			sets[data.SwitchName] = set
+		}
+		for iface := range data.CDPNeighbors {
+			set[nxthst.ConvertLongIfaceName(strings.TrimSpace(iface))] = true
+		}
+		for _, p := range etherChannelIfaceNames(data.CDPLines) {
+			set[nxthst.ConvertLongIfaceName(strings.TrimSpace(p))] = true
+		}
+	}
+	return sets
+}
+
+// isLinkPortLocation сообщает, является ли локация (switch, iface) линковой:
+// порт по имени (portIsLink) или известен как линковый для этого комутатора
+// (CDP-соседи, Port-Channel участники).
+func isLinkPortLocation(switchName, iface string, linkIfaceBySwitch map[string]map[string]bool) bool {
+	if portIsLink(iface) {
+		return true
+	}
+	if set := linkIfaceBySwitch[switchName]; set != nil {
+		return set[nxthst.ConvertLongIfaceName(strings.TrimSpace(iface))]
+	}
+	return false
+}
+
+// selectMacEndpoint выбирает конечную точку MAC: первый локация, не являющаяся
+// линковой (access-порт). Все линк-порты собираются в linkLocs.
+func selectMacEndpoint(locations []macLocation, linkIfaceBySwitch map[string]map[string]bool) (*macLocation, []macLocation) {
+	var endpoint *macLocation
+	var linkLocs []macLocation
+	for i := range locations {
+		loc := locations[i]
+		if isLinkPortLocation(loc.switchName, loc.iface, linkIfaceBySwitch) {
+			linkLocs = append(linkLocs, loc)
+			continue
+		}
+		endpoint = &locations[i]
+		break
+	}
+	return endpoint, linkLocs
+}
+
 func collectDataAndSave() {
 	scanMu.Lock()
 	if isScanning {
@@ -308,6 +383,13 @@ func collectDataAndSave() {
 		cdpLinesBySwitch[data.SwitchName] = data.CDPLines
 	}
 
+	// Индекс линковых интерфейсов по коммутаторам: switch -> множество
+	// канонических имён интерфейсов, которые являются линками (CDP-соседи
+	// этого комутатора или участники/группы Port-Channel). Нужен для
+	// выбора конечной точки MAC: транк-порты без CDP не распознаются
+	// по имени (portIsLink).
+	linkIfaceBySwitch := buildLinkIfaceBySwitch(allCollected)
+
 	// Суммарные линии `sh arp` всех коммутаторов. Нужны, чтобы привязать IP к
 	// MAC конечной точки: таблица MAC-адресов IP не содержит, привязка — в
 	// ARP-таблице того устройства, которое является шлюзом для VLAN хоста.
@@ -383,18 +465,12 @@ func collectDataAndSave() {
 		totalMacs++
 
 		// Ищем конечную точку — первый MAC на access-порту. Оставшиеся локации
-		// — линк-порты (ведут к другому коммутатору/устройству).
+		// — линк-порты (ведут к другому коммутатору/устройству). Линк-портом
+		// считается порт по имени (portIsLink) или известный как линковый
+		// для этого комутатора (CDP-соседи, Port-Channel участники).
 		var endpoint *macLocation
 		var linkLocs []macLocation
-		for i := range info.locations {
-			loc := info.locations[i]
-			if portIsLink(loc.iface) {
-				linkLocs = append(linkLocs, loc)
-			} else {
-				endpoint = &info.locations[i]
-				break
-			}
-		}
+		endpoint, linkLocs = selectMacEndpoint(info.locations, linkIfaceBySwitch)
 
 		// «Свой» MAC комутатора (SVI-шлюз / базовый MAC) не должен «перемещаться»
 		// между нисходящими — закрепляем его за комутатором-владельцем (где он
@@ -432,7 +508,14 @@ func collectDataAndSave() {
 				if len(existing.History) >= 3 {
 					existing.History = existing.History[:2]
 				}
-				existing.History = append([]Visit{existing.Current}, existing.History...)
+				// Текущее местоположение из старой записи не должно попасть в
+				// историю, если это линковый порт: такое «текущее» место могло
+				// появиться при ошибочном классификации (trunk-порт без CDP
+				// распознавался как конечная точка), а не как реальная
+				// остановка MAC.
+				if !isLinkPortLocation(existing.Current.SwitchID, existing.Current.Port, linkIfaceBySwitch) {
+					existing.History = append([]Visit{existing.Current}, existing.History...)
+				}
 				changeCount++
 			} else {
 				newCount++
