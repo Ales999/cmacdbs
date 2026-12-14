@@ -141,6 +141,11 @@ var (
 // «пропажений» MAC из-за L2/транков).
 const emptySVIDays = 30
 
+// ipUnknown — плейсхолдер IP для записей MAC, для которых привязки по ARP
+// на момент сбора не найдено. При последующих запусках, если IP станет
+// доступен, плейсхолдер заменяется на реальный IP.
+const ipUnknown = "-"
+
 func main() {
 
 	kong.Parse(&cli,
@@ -461,6 +466,17 @@ func resolveArpIP(arpIpByMac map[string]string, macKey string) string {
 	return ""
 }
 
+// ipOrUnknown возвращает IP привязки; если её нет (пустая строка), плейсхолдер
+// ipUnknown. Используется при записи записей, чтобы MAC без привязки по ARP
+// всё равно попал в базу, а IP проставлялся как «-» до первого успешного
+// резолва; при последующих запусках при появлении IP плейсхолдер заменяется.
+func ipOrUnknown(ip string) string {
+	if ip != "" {
+		return ip
+	}
+	return ipUnknown
+}
+
 // macCandidateKeys возвращает формы ключа, в которых один и тот же MAC (в
 // каноническом виде — 12 hex без разделителей) теоретически может храниться в
 // БД. cisco-нотация группирует по 4 символа: 4cbd.8f73.d94d, тире: 4cbd-8f73-d94d.
@@ -698,7 +714,7 @@ func mergeUnfoundRecord(cur, rec UnfoundRecord) UnfoundRecord {
 	if rec.Neighbor != "" {
 		cur.Neighbor = rec.Neighbor
 	}
-	if rec.IP != "" {
+	if rec.IP != "" && rec.IP != ipUnknown {
 		cur.IP = rec.IP
 	}
 	return cur

@@ -440,6 +440,17 @@ func collectDataAndSave() {
 		}
 	}
 
+	// MACы, известные только из ARP-таблицы (не встречались в таблицах
+	// MAC-адресов ни на одном коммутаторе). Их тоже записываем в базу
+	// («не найденные»), чтобы поиск по IP и по MAC находил их.
+	arpOnlyMacs := make(map[string]bool)
+	for k := range arpIpByMac {
+		macAddr := macToKey(k)
+		if _, ok := macInfos[macAddr]; !ok {
+			arpOnlyMacs[macAddr] = true
+		}
+	}
+
 	// Second pass: классификация каждого уникального MAC.
 	type updateEntry struct {
 		macAddr string
@@ -447,8 +458,11 @@ func collectDataAndSave() {
 	}
 	var updates []updateEntry
 
-	macAddrs := make([]string, 0, len(macInfos))
+	macAddrs := make([]string, 0, len(macInfos)+len(arpOnlyMacs))
 	for macAddr := range macInfos {
+		macAddrs = append(macAddrs, macAddr)
+	}
+	for macAddr := range arpOnlyMacs {
 		macAddrs = append(macAddrs, macAddr)
 	}
 	sort.Strings(macAddrs)
@@ -464,13 +478,14 @@ func collectDataAndSave() {
 		info := macInfos[macAddr]
 		totalMacs++
 
-		// Ищем конечную точку — первый MAC на access-порту. Оставшиеся локации
-		// — линк-порты (ведут к другому коммутатору/устройству). Линк-портом
-		// считается порт по имени (portIsLink) или известный как линковый
-		// для этого комутатора (CDP-соседи, Port-Channel участники).
+		// Ищем конечную точку — первый MAC на access-порту. Оставшиеся
+		// локации — линк-порты (ведут к другому коммутатору/устройству).
+		// info может быть nil для MAC, известных только из ARP.
 		var endpoint *macLocation
 		var linkLocs []macLocation
-		endpoint, linkLocs = selectMacEndpoint(info.locations, linkIfaceBySwitch)
+		if info != nil {
+			endpoint, linkLocs = selectMacEndpoint(info.locations, linkIfaceBySwitch)
+		}
 
 		// «Свой» MAC комутатора (SVI-шлюз / базовый MAC) не должен «перемещаться»
 		// между нисходящими — закрепляем его за комутатором-владельцем (где он
@@ -478,6 +493,24 @@ func collectDataAndSave() {
 		// если у MAC не было access-локаций (endpoint == nil).
 		if sm, ok := selfMacByMac[macAddr]; ok {
 			endpoint = &macLocation{switchName: sm.switchName, iface: sm.iface}
+		}
+
+		// MAC известен только из ARP (не встречался в таблицах MAC-адресов)
+		// и не является «собственным» MACом комутатора: конца нет —
+		// записываем как «не найденный» с IP из ARP.
+		if info == nil && endpoint == nil {
+			ip := resolveArpIP(arpIpByMac, macAddr)
+			if ip != "" {
+				unfoundIpCount++
+			}
+			unfoundCount++
+			unfoundRecords = append(unfoundRecords, UnfoundRecord{
+				MacAddress: macAddr,
+				Reason:     "external",
+				IP:         ipOrUnknown(ip),
+				LastSeen:   now,
+			})
+			continue
 		}
 
 		if endpoint != nil {
@@ -521,7 +554,14 @@ func collectDataAndSave() {
 				newCount++
 			}
 			existing.MacAddress = macAddr
-			existing.IP = ip
+			// IP обновляем только если привязка найдена сейчас: иначе сохраняем
+			// прежнее значение (реальное IP из прошлого запуска не стираем).
+			// Для записи без IP проставляем плейсхолдер ipUnknown.
+			if ip != "" {
+				existing.IP = ip
+			} else if existing.IP == "" {
+				existing.IP = ipUnknown
+			}
 			existing.Current = newVisit
 			updates = append(updates, updateEntry{macAddr: macAddr, record: *existing})
 		} else {
@@ -544,7 +584,7 @@ func collectDataAndSave() {
 					LastPort:   reason.extLoc.iface,
 					Neighbor:   reason.extHost,
 					Reason:     "external",
-					IP:         ip,
+					IP:         ipOrUnknown(ip),
 					LastSeen:   now,
 				})
 			} else if reason.isInternal {
@@ -555,7 +595,7 @@ func collectDataAndSave() {
 					LastPort:   reason.intLoc.iface,
 					Neighbor:   reason.intHost,
 					Reason:     "internal",
-					IP:         ip,
+					IP:         ipOrUnknown(ip),
 					LastSeen:   now,
 				})
 			}
